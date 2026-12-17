@@ -15,7 +15,10 @@ body.doc {
   padding: 0 0 env(safe-area-inset-bottom, 0px);
 }
 
-.doc a { color: var(--accent); text-underline-offset: 3px; }
+/* buttons excluded: at (0,1,1) this outranked .btn-primary's (0,1,0) text
+   colour and painted teal-on-teal labels. :where() keeps the specificity at
+   (0,1,1) so .crumbs a, .foot-nav a etc. still win as before. */
+.doc a:where(:not(.btn)) { color: var(--accent); text-underline-offset: 3px; }
 .doc a:hover { text-decoration: underline; }
 .doc .btn, .doc .brand, .doc .dcard-link, .doc .tag { text-decoration: none; }
 
