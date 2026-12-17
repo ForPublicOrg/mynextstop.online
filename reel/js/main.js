@@ -8,17 +8,18 @@
  * Every piece of user text reaches the page through textContent.
  */
 
-import { THEMES, DEFAULT_THEME, MAPS, NATIVE_MAP, composeTheme, paintSwatch } from './themes.js?v=e5';
-import { DESIGNS, DEFAULT_DESIGNS, normalizeDesigns, paintDesign } from './models.js?v=e5';
-import { MODE_META, normalizeMode } from './vehicles.js?v=e5';
-import { TileCache } from './tiles.js?v=e5';
-import { haversineKm } from './geo.js?v=e5';
+import { THEMES, DEFAULT_THEME, MAPS, NATIVE_MAP, composeTheme, paintSwatch } from './themes.js?v=e6';
+import { DESIGNS, DEFAULT_DESIGNS, normalizeDesigns, paintDesign } from './models.js?v=e6';
+import { MODE_META, normalizeMode } from './vehicles.js?v=e6';
+import { createTileCache } from './terrain.js?v=e6';
+import { loadPlaces } from './places.js?v=e6';
+import { haversineKm } from './geo.js?v=e6';
 import {
   FORMATS, buildTimeline, renderFrame, planTiles, setupPreviewCanvas
-} from './scene.js?v=e5';
-import { exportVideo, detectExportSupport } from './exporter.js?v=e5';
-import { createSearch } from './search.js?v=e5';
-import { roadKey, fetchRoad, cachedRoad, storeRoad } from './routes.js?v=e5';
+} from './scene.js?v=e6';
+import { exportVideo, detectExportSupport } from './exporter.js?v=e6';
+import { createSearch } from './search.js?v=e6';
+import { roadKey, fetchRoad, cachedRoad, storeRoad } from './routes.js?v=e6';
 
 /* ------------------------------------------------------------------ *
  * constants
@@ -28,6 +29,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const STORAGE_KEY = 'mns-reel-draft-v1';
 /** Where the draft waits when a trip handed over from the map takes its place. */
 const PREV_KEY = 'mns-reel-draft-prev';
+/** 2: drafts from here on were saved with the terrain map as the default. */
+const DRAFT_VERSION = 2;
 const THEME_KEY = 'mns-theme';
 const MAX_STOPS = 30;
 const PREVIEW_MAX_W = 380;
@@ -87,7 +90,7 @@ const ICONS = {
 /** The sample trip offered from the empty state. */
 const SAMPLE = {
   title: 'Golden Triangle',
-  themeId: 'voyage',
+  themeId: DEFAULT_THEME,
   stops: [
     { name: 'Delhi', lat: 28.6139, lng: 77.2090, region: 'Delhi', country: 'India', source: 'photon', tagline: '' },
     { name: 'Agra', lat: 27.1767, lng: 78.0081, region: 'Uttar Pradesh', country: 'India', source: 'photon', tagline: '' },
@@ -261,9 +264,9 @@ const state = {
   format: '9x16',
   speed: 'normal',
   /** '2d' flat map, '3d' tilted camera that rides along. */
-  view: '2d',
+  view: '3d',
   /** Map type under the route style: a MAPS key. */
-  mapId: 'light',
+  mapId: NATIVE_MAP[DEFAULT_THEME],
   /** Chosen vehicle design per ground mode. */
   designs: Object.assign({}, DEFAULT_DESIGNS),
   /** Road geometry that arrived, keyed by roadKey. Never persisted. */
@@ -324,7 +327,7 @@ function tilesFor() {
   const spec = composeTheme(state.themeId, state.mapId).tiles;
   let cache = tileCaches.get(spec.template);
   if (!cache) {
-    cache = new TileCache(spec);
+    cache = createTileCache(spec);
     tileCaches.set(spec.template, cache);
   }
   return cache;
@@ -848,7 +851,7 @@ const saveDraft = debounce(function () {
     const pairs = [];
     modeMemory.forEach(function (mode, key) { pairs.push([key, mode]); });
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      v: 1,
+      v: DRAFT_VERSION,
       title: state.title,
       stops: state.stops,
       modes: state.modes,
@@ -937,6 +940,13 @@ function restoreDraft() {
   state.view = data.view === '3d' ? '3d' : '2d';
   // Drafts from before map types were split keep the map their style was on.
   state.mapId = Object.prototype.hasOwnProperty.call(MAPS, data.mapId) ? data.mapId : (NATIVE_MAP[state.themeId] || 'light');
+  // A draft left on the old defaults never chose that look, so it gets the new
+  // one. Anything the user picked for themself is kept.
+  if (data.v !== DRAFT_VERSION && state.themeId === 'voyage' && state.mapId === 'light' && state.view === '2d') {
+    state.themeId = DEFAULT_THEME;
+    state.mapId = NATIVE_MAP[DEFAULT_THEME];
+    state.view = '3d';
+  }
   state.designs = normalizeDesigns(data.designs);
   // Drafts written before roads existed simply get the default.
   state.routeStyle = ROUTE_STYLES.indexOf(data.routeStyle) !== -1 ? data.routeStyle : 'roads';
@@ -984,8 +994,8 @@ function startFresh() {
   state.themeId = DEFAULT_THEME;
   state.format = '9x16';
   state.speed = 'normal';
-  state.view = '2d';
-  state.mapId = 'light';
+  state.view = '3d';
+  state.mapId = NATIVE_MAP[DEFAULT_THEME];
   state.designs = Object.assign({}, DEFAULT_DESIGNS);
   state.routeStyle = 'roads';
   state.roads = {};
@@ -1295,6 +1305,7 @@ function loadSample() {
   dom.title.value = SAMPLE.title;
   state.themeId = SAMPLE.themeId;
   state.mapId = NATIVE_MAP[SAMPLE.themeId] || 'light';
+  state.view = '3d';
   renderStyleCards();
   syncRadio(dom.styleRow, state.themeId);
   syncLookControls();
@@ -2069,7 +2080,7 @@ function buildLookControls() {
   const formatField = dom.formatSeg.closest('.field');
   dom.viewSeg = segOf('viewSeg', 'viewLbl', [
     { value: '2d', label: '2D map' },
-    { value: '3d', label: '3D tilt' }
+    { value: '3d', label: '3D camera' }
   ]);
   const viewField = fieldOf('View', 'viewLbl', dom.viewSeg);
   formatField.parentNode.insertBefore(viewField, formatField.nextSibling);
@@ -2350,10 +2361,44 @@ function rebuildTimeline() {
   dom.empty.hidden = true;
   dom.phone.hidden = false;
   dom.playBar.hidden = false;
+  timeline.places = namesShown;
   layoutPreview();
   render();
+  namesSoon();
   warmTilesSoon();
 }
+
+/**
+ * Place names for the trip on screen. They arrive after the map, so the last
+ * set stays up until the next one is ready rather than blinking out on every
+ * edit. A name is tied to a spot on the globe, so an old set is never wrong,
+ * only incomplete.
+ */
+let namesShown = null;
+let namesAbort = null;
+let namesFor = null;
+
+/** Load the names for the current timeline. Never rejects. */
+function loadNames() {
+  const tl = timeline;
+  if (!tl) return Promise.resolve();
+  if (namesFor && namesFor.tl === tl) return namesFor.job;
+  if (namesAbort) namesAbort.abort();
+  const ac = new AbortController();
+  namesAbort = ac;
+  const job = loadPlaces(tl, ac.signal).then(function (names) {
+    if (ac.signal.aborted) return;
+    namesShown = names;
+    tl.places = names;
+    if (tl === timeline && !playing && !exporting) render();
+  }).catch(function () { /* a reel without the small names is still a reel */ });
+  namesFor = { tl: tl, job: job };
+  return job;
+}
+
+const namesSoon = debounce(function () {
+  if (!exporting) loadNames();
+}, 250);
 
 const warmTilesSoon = debounce(function () {
   warmTiles();
@@ -2894,6 +2939,18 @@ async function startExport() {
     return;
   }
 
+  // Names are part of the picture: the video waits for them. The wait is capped
+  // inside loadPlaces, so a slow network costs names, never the export.
+  dom.exStage.textContent = 'Finding place names';
+  await loadNames();
+  if (exportSession !== session) return;
+  if (!timeline) {
+    exporting = false;
+    syncExportButtons();
+    showError(new Error('bad-timeline'));
+    return;
+  }
+
   // From here the exporter owns the tile cache. A road landing now must not
   // rebuild or render the preview into it: hold the work until the session is
   // over. warmTiles has the same rule, and rebuildTimeline renders past it.
@@ -2904,7 +2961,8 @@ async function startExport() {
   exportAbort = ac;
   try {
     const result = await exportVideo({
-      timeline: timeline,
+      // The preview's timeline asks for preview sized map detail.
+      timeline: Object.assign({}, timeline, { detail: 0 }),
       tiles: tilesFor(),
       // Bound to this run: a run that failed still has tile windows settling,
       // and their counts must not walk the bar of the retry that replaced it.

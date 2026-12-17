@@ -660,7 +660,7 @@ function renderSheet(item) {
           <a class="card-act" target="_blank" rel="noopener"
              href="https://www.google.com/maps/dir/?api=1&origin=${S.origin.lat},${S.origin.lng}&destination=${encodeURIComponent(d.name + ', ' + d.state)}">
             ${icon('navigation')}Directions</a>
-          <a class="card-act" id="actReel" href="${reelHref}">${icon('film')}Reel</a>
+          <a class="card-act" id="actReel" href="${reelHref}">${icon('film')}Create Reel</a>
           <button class="card-act" id="actShare">${icon('share')}Share</button>
           <button class="card-act ${store.isSaved(d.id) ? 'is-done' : ''}" id="actSave">
             ${icon(store.isSaved(d.id) ? 'heartFill' : 'heart')}Save</button>

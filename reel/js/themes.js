@@ -1,6 +1,6 @@
 /**
  * themes.js
- * The five reel looks, plus the vector card art used by the style picker.
+ * The reel looks, plus the vector card art used by the style picker.
  *
  * Every numeric size in a theme is a pre unit value: the renderer multiplies
  * it by `u = min(dims.w, dims.h) / 1080` so a 9:16 reel and a 16:9 wide export
@@ -10,7 +10,19 @@
  */
 
 const ESRI_CANVAS_ATTRIBUTION = '© Esri, HERE, Garmin © OpenStreetMap contributors';
-const ESRI_ATTRIBUTION = '© Esri, Maxar, Earthstar Geographics';
+const ESRI_ATTRIBUTION = '© Esri, Maxar, Earthstar Geographics, OpenStreetMap';
+const TERRAIN_ATTRIBUTION = '© OpenStreetMap, OpenMapTiles, OpenFreeMap, Esri';
+
+/** Tiles painted in the browser by terrain.js; the template only names the cache. */
+const TERRAIN_TILES = {
+  painted: true,
+  template: 'terrain',
+  subdomains: [],
+  size: 512,
+  zoomBias: -0.6,
+  minZoom: 3,
+  maxZoom: 12
+};
 
 /**
  * Build an Esri raster tile template.
@@ -40,11 +52,14 @@ function esriTiles(path) {
   };
 }
 
+/** Satellite imagery is dark for a phone screen: this opens it up. */
+const SATELLITE_LIFT = { color: 'rgba(255,248,232,.42)', blend: 'soft-light' };
+
 /** Default theme id, used when a project carries an unknown theme. */
-export const DEFAULT_THEME = 'voyage';
+export const DEFAULT_THEME = 'rally';
 
 /**
- * The five themes.
+ * The route styles.
  *
  * Route notes: `dash` applies to every leg mode, `planeDash` applies only to
  * plane legs and wins over `dash` when both are present. A `gradient` runs from
@@ -59,6 +74,30 @@ export const DEFAULT_THEME = 'voyage';
  * @type {Object<string, object>}
  */
 export const THEMES = {
+  rally: {
+    id: 'rally',
+    name: 'Rally',
+    tiles: TERRAIN_TILES,
+    bg: '#e6ecc4',
+    overlay: null,
+    vignette: 0.16,
+    route: {
+      color: '#ee1c25',
+      gradient: null,
+      width: 12,
+      casing: { color: '#ffffff', width: 19 },
+      glow: null,
+      roadGlow: null,
+      dash: null,
+      planeDash: null
+    },
+    vehicle: { fill: '#ee1c25', stroke: '#ffffff' },
+    pin: { fill: '#ee1c25', ring: '#ffffff' },
+    chip: { bg: '#ffffff', ink: '#14181d', serif: false },
+    attribution: TERRAIN_ATTRIBUTION,
+    swatch: { top: '#dcefb4', bottom: '#a9d8ee' }
+  },
+
   voyage: {
     id: 'voyage',
     name: 'Voyage',
@@ -81,7 +120,6 @@ export const THEMES = {
     vehicle: { fill: '#0e7a6c', stroke: '#ffffff' },
     pin: { fill: '#0e7a6c', ring: '#ffffff' },
     chip: { bg: '#ffffff', ink: '#1b1e22', serif: false },
-    card: { bg: 'rgba(255,255,255,.94)', ink: '#12161a', sub: '#5b6470', glow: null },
     attribution: ESRI_CANVAS_ATTRIBUTION,
     swatch: { top: '#eef2f1', bottom: '#dbe4e2' }
   },
@@ -94,7 +132,7 @@ export const THEMES = {
     // The Esri dark canvas is a mid gray. Multiplying it down keeps noir the
     // near-black look it had on the old tiles; routes and chips draw later,
     // so only the map itself is crushed.
-    overlay: { color: 'rgba(8,11,14,.52)', blend: 'multiply' },
+    overlay: { color: 'rgba(8,11,14,.36)', blend: 'multiply' },
     vignette: 0.35,
     route: {
       color: '#f5b42a',
@@ -109,7 +147,6 @@ export const THEMES = {
     vehicle: { fill: '#f5b42a', stroke: 'rgba(0,0,0,.85)' },
     pin: { fill: '#f5b42a', ring: '#f8fafc' },
     chip: { bg: '#1e2126', ink: '#f3f4f6', serif: false },
-    card: { bg: 'rgba(20,23,26,.94)', ink: '#f8fafc', sub: '#a3aab4', glow: null },
     attribution: ESRI_CANVAS_ATTRIBUTION,
     swatch: { top: '#23272c', bottom: '#101315' }
   },
@@ -134,7 +171,6 @@ export const THEMES = {
     vehicle: { fill: '#b3382c', stroke: '#fffaee' },
     pin: { fill: '#b3382c', ring: '#fffaee' },
     chip: { bg: '#f7efdd', ink: '#41321f', serif: true },
-    card: { bg: 'rgba(247,239,221,.94)', ink: '#3a2c1a', sub: '#7a6647', glow: null },
     attribution: ESRI_CANVAS_ATTRIBUTION,
     swatch: { top: '#f4ecdb', bottom: '#e2d3b4' }
   },
@@ -151,7 +187,7 @@ export const THEMES = {
       maxZoom: 18
     },
     bg: '#0b0e12',
-    overlay: null,
+    overlay: SATELLITE_LIFT,
     vignette: 0.3,
     route: {
       color: '#ffffff',
@@ -167,7 +203,6 @@ export const THEMES = {
     vehicle: { fill: '#ffffff', stroke: 'rgba(0,0,0,.55)' },
     pin: { fill: '#ffffff', ring: 'rgba(0,0,0,.55)' },
     chip: { bg: 'rgba(10,14,20,.82)', ink: '#ffffff', serif: false },
-    card: { bg: 'rgba(10,14,20,.94)', ink: '#ffffff', sub: '#c4cdd6', glow: null },
     attribution: ESRI_ATTRIBUTION,
     swatch: { top: '#23343f', bottom: '#0b0e12' }
   },
@@ -179,7 +214,7 @@ export const THEMES = {
     bg: '#3e4048',
     // Multiply, not 'overlay': the mid-gray Esri canvas needs to be pulled
     // down into the dark indigo that the neon glow reads against.
-    overlay: { color: 'rgba(30,26,84,.5)', blend: 'multiply' },
+    overlay: { color: 'rgba(30,26,84,.4)', blend: 'multiply' },
     vignette: 0.4,
     route: {
       color: null,
@@ -195,7 +230,6 @@ export const THEMES = {
     vehicle: { fill: '#e0f2fe', stroke: 'rgba(11,16,32,.9)' },
     pin: { fill: '#22d3ee', ring: '#f0f9ff' },
     chip: { bg: 'rgba(11,16,32,.88)', ink: '#e0f2fe', serif: false },
-    card: { bg: 'rgba(11,16,32,.94)', ink: '#e0f2fe', sub: '#7dd3fc', glow: 'rgba(103,232,249,.9)' },
     attribution: ESRI_CANVAS_ATTRIBUTION,
     swatch: { top: '#1a1e46', bottom: '#0b1020' }
   }
@@ -209,6 +243,17 @@ export const THEMES = {
  * @type {Object<string, object>}
  */
 export const MAPS = {
+  terrain: {
+    id: 'terrain',
+    name: 'Terrain',
+    tiles: TERRAIN_TILES,
+    bg: '#e6ecc4',
+    overlay: null,
+    vignette: 0.16,
+    attribution: TERRAIN_ATTRIBUTION,
+    swatch: { top: '#dcefb4', bottom: '#a9d8ee' },
+    sky: ['#3f7fb5', '#d9ebf3']
+  },
   light: {
     id: 'light',
     name: 'Light',
@@ -225,7 +270,7 @@ export const MAPS = {
     name: 'Dark',
     tiles: esriTiles('Canvas/World_Dark_Gray_Base'),
     bg: '#3f4144',
-    overlay: { color: 'rgba(8,11,14,.52)', blend: 'multiply' },
+    overlay: { color: 'rgba(8,11,14,.36)', blend: 'multiply' },
     vignette: 0.35,
     attribution: ESRI_CANVAS_ATTRIBUTION,
     swatch: { top: '#33363b', bottom: '#15171a' },
@@ -236,7 +281,7 @@ export const MAPS = {
     name: 'Satellite',
     tiles: THEMES.satellite.tiles,
     bg: '#0b0e12',
-    overlay: null,
+    overlay: SATELLITE_LIFT,
     vignette: 0.3,
     attribution: ESRI_ATTRIBUTION,
     swatch: { top: '#23343f', bottom: '#0b0e12' },
@@ -245,7 +290,7 @@ export const MAPS = {
 };
 
 /** The map type each style was designed on. */
-export const NATIVE_MAP = { voyage: 'light', vintage: 'light', noir: 'dark', neon: 'dark', satellite: 'satellite' };
+export const NATIVE_MAP = { rally: 'terrain', voyage: 'light', vintage: 'light', noir: 'dark', neon: 'dark', satellite: 'satellite' };
 
 /**
  * A route style laid over a map type.

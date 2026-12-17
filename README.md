@@ -63,6 +63,9 @@ Zero-framework static frontend: the same pattern as
   16 category glyphs + transport modes), all `currentColor` SVG. No emoji, no icon fonts.
 - Leaflet + Esri canvas basemap tiles (theme-aware light/dark, no API key), with India's
   official boundary drawn as a corrective overlay (see DATA-LICENSE.md).
+- `reel/`: the reel maker. `terrain.js` paints its relief map tile by tile in Canvas 2D
+  (no WebGL) from OpenFreeMap vector tiles and Esri hillshade, again with India's official
+  boundary; `places.js` lays out the place names; `scene.js` is the camera and renderer.
 - `tools/build-seo.mjs`: generates the readable half of the site, 881 static pages
   (811 destination guides, 36 state guides, Nepal and Bhutan guides, 12 month guides, 16 theme guides, four
   browse indexes) plus the sitemaps, straight out of `data/destinations.json`. Output
@@ -188,3 +191,5 @@ you can hack on it.
   use it anywhere, credit mynextstop.online
 - Base map tiles at runtime: © [Esri](https://www.esri.com/), HERE, Garmin ·
   © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
+- Reel terrain map and place names at runtime: © [OpenMapTiles](https://www.openmaptiles.org/),
+  served by [OpenFreeMap](https://openfreemap.org), with relief and imagery © Esri

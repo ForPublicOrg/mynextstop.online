@@ -38,6 +38,7 @@
 
   <!-- Map tiles are the heaviest thing this page pulls: warm the socket early -->
   <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin="anonymous" />
+  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin="anonymous" />
 
   <link rel="stylesheet" href="/reel/css/reel.css" />
 
@@ -179,7 +180,7 @@
             <label class="lbl" for="tripTitle">Trip title</label>
             <input id="tripTitle" class="txt" type="text" maxlength="48" autocomplete="off"
                    placeholder="Golden Triangle" aria-describedby="titleHint" />
-            <p class="hint" id="titleHint">Optional, shown on the opening card.</p>
+            <p class="hint" id="titleHint">Optional, shown at the top of the video.</p>
           </div>
 
           <button id="exportBtn" class="btn btn-primary btn-wide" type="button" aria-describedby="exportHint"></button>
@@ -190,7 +191,7 @@
     </main>
 
     <footer class="reel-foot">
-      <p>Map data &#169; Esri, HERE, Garmin, &#169; OpenStreetMap contributors, imagery &#169; Esri.</p>
+      <p>Map data &#169; OpenStreetMap contributors, OpenMapTiles, OpenFreeMap, Esri, HERE, Garmin. Relief and imagery &#169; Esri.</p>
       <p>Videos you export are yours to post.</p>
       <p class="foot-links"><a href="/">map</a><a href="/places">places</a></p>
     </footer>
@@ -251,7 +252,7 @@
 
   <div id="live" class="live" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/reel/js/main.js?v=e5"></script>
+  <script type="module" src="/reel/js/main.js?v=e6"></script>
 
   <!-- Vercel Web Analytics. Served same-origin under /_vercel/. -->
   <script defer src="/_vercel/insights/script.js"></script>

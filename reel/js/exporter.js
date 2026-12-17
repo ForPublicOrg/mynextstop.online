@@ -20,13 +20,13 @@
  * Canvas 2D only, no OffscreenCanvas, no WebGL, no build step.
  */
 
-import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.min.mjs?v=e5';
-import { renderFrame, planTiles, FPS } from './scene.js?v=e5';
+import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.min.mjs?v=e6';
+import { renderFrame, planTiles, FPS } from './scene.js?v=e6';
 // Namespace import on purpose: the per-frame tile query is optional, and a named
 // import of an export the scene does not have would fail the whole module at
 // link time. Read through the namespace it is simply undefined, and the frame
 // gate turns itself off.
-import * as scene from './scene.js?v=e5';
+import * as scene from './scene.js?v=e6';
 
 /**
  * Codec strings tried in order: High, Main, Baseline at level 4.0, then the
@@ -39,13 +39,13 @@ const MP4_CODECS = [
 ];
 
 /** Target bitrate for 9:16 and 16:9 exports, in bits per second. */
-const BITRATE_WIDE = 12000000;
+const BITRATE_WIDE = 18000000;
 
 /** Target bitrate for square exports, in bits per second. */
-const BITRATE_SQUARE = 10000000;
+const BITRATE_SQUARE = 14000000;
 
 /** Target bitrate for the MediaRecorder fallback, in bits per second. */
-const BITRATE_RECORDER = 8000000;
+const BITRATE_RECORDER = 14000000;
 
 /** Ceiling on one WebCodecs probe encode, in milliseconds. */
 const PROBE_TIMEOUT_MS = 5000;

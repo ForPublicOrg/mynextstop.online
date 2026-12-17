@@ -17,7 +17,7 @@
  * screen point the focus lands on.
  */
 
-import { drawVehicle } from './vehicles.js?v=e5';
+import { drawVehicle } from './vehicles.js?v=e6';
 
 /** Design choices per ground mode, in picker order. 'flat' is the classic icon. */
 export const DESIGNS = {
@@ -48,7 +48,7 @@ export const DEFAULT_DESIGNS = { car: 'hatch', moto: 'cruiser', cycle: 'road' };
 export const PX_PER_M = 30;
 
 /** Two wheelers are tiny next to a car, so they are drawn a little larger. */
-const KIND_BOOST = { car: 1, moto: 1.7, cycle: 1.85 };
+const KIND_BOOST = { car: 1, moto: 1.7, cycle: 1.85, plane: 1.05, bus: 0.74, train: 0.74, boat: 0.95, walk: 2.1 };
 
 /**
  * A clean { car, moto, cycle } design map, unknown ids replaced by defaults.
@@ -103,7 +103,8 @@ function shadeOf(hex, n, flat) {
   const c = rgbOf(hex);
   if (flat) return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
   const lam = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
-  const k = 0.5 + 0.62 * lam;
+  // A wide range from lit to shaded is what makes flat faces read as a solid.
+  const k = 0.46 + 0.76 * lam;
   const out = c.map(function (v) {
     // Past full light, lift toward white instead of clipping the hue.
     return k <= 1 ? Math.round(v * k) : Math.round(v + (255 - v) * (k - 1) * 0.9);
@@ -131,6 +132,10 @@ Builder.prototype.ball = function (c, r, color, layer) {
 Builder.prototype.loop = function (pts, w, color, layer) {
   this.items.push({ t: 'loop', pts: pts, w: w, color: color, layer: layer || 1 });
 };
+
+function lerpSize(a, b, p) {
+  return a + (b - a) * p;
+}
 
 function inset(pts, k) {
   let cx = 0, cy = 0, cz = 0;
@@ -296,13 +301,28 @@ function carBody(b, s, d) {
 const CARS = {
   hatch: {
     len: 4, wid: 1.75,
-    color: '#d33a30',
+    // Blue, so it stands out from a red route on green or sandy ground.
+    color: '#1c8fd0', roof: '#f8f6ef',
     body: [[-1.95, 0.34], [1.8, 0.34], [1.96, 0.46], [1.96, 0.7], [1.7, 0.87], [0.55, 0.96], [-1.82, 0.99], [-1.97, 0.82], [-1.97, 0.46]],
     hw: 0.86,
     cabin: [[-1.78, 0.97], [0.5, 0.96], [-0.12, 1.5], [-1.6, 1.52]],
     cw0: 0.8, cw1: 0.67,
     front: 1.965, rear: -1.975, lightY: [0.48, 0.78], lightZ: [0.56, 0.68], tailZ: [0.64, 0.78],
-    wx: 1.25, wy: 0.74, wr: 0.31, ww: 0.22
+    wx: 1.25, wy: 0.74, wr: 0.34, ww: 0.24,
+    extra: function (b) {
+      // Bumpers, sills and mirrors give the body its edges.
+      box(b, 1.86, 2.04, -0.84, 0.84, 0.32, 0.5, '#33383f', 1);
+      box(b, -2.05, -1.88, -0.84, 0.84, 0.32, 0.52, '#33383f', 1);
+      [-1, 1].forEach(function (y) {
+        b.poly([[-0.92, y * 0.872, 0.34], [0.92, y * 0.872, 0.34], [0.92, y * 0.868, 0.44], [-0.92, y * 0.868, 0.44]], '#33383f', { layer: 2, ref: [0, 0, 0.4] });
+        b.ball([0.36, y * 0.93, 1.04], 0.1, '#1c8fd0', 2);
+      });
+      // Packed for the trip.
+      b.line([-1.3, 0.58, 1.58], [-0.3, 0.58, 1.58], 0.05, '#33383f', 3);
+      b.line([-1.3, -0.58, 1.58], [-0.3, -0.58, 1.58], 0.05, '#33383f', 3);
+      box(b, -1.42, -0.72, -0.5, 0.42, 1.58, 1.88, '#b5713a', 3);
+      box(b, -0.66, -0.2, -0.44, 0.4, 1.58, 1.8, '#f0b429', 3);
+    }
   },
   suv: {
     len: 4.6, wid: 1.9,
@@ -366,8 +386,8 @@ function buildCar(id) {
 
 const MOTOS = {
   cruiser: {
-    len: 2.2, wid: 0.8, main: '#6d1a24', seat: '#3b271b', engine: '#43474d', rimc: '#c9ced6',
-    top: '#2f3a2c', helmet: '#d9d4c7', pants: '#2e3a52',
+    len: 2.2, wid: 0.8, main: '#b3202c', seat: '#5a3a26', engine: '#6b7179', rimc: '#d8dce2',
+    top: '#f0992a', helmet: '#1c8fd0', pants: '#3c5585',
     wf: 0.8, wb: -0.74, wr: 0.34,
     build: function (b, s, d) {
       box(b, -0.28, 0.3, -0.17, 0.17, 0.28, 0.62, d.engine, 1);
@@ -384,7 +404,7 @@ const MOTOS = {
   },
   sport: {
     len: 2.1, wid: 0.75, main: '#d7262e', seat: '#1d1f23', engine: '#2b2e33', rimc: '#2a2d31',
-    top: '#1d1f23', helmet: '#d7262e', pants: '#1d1f23',
+    top: '#f4f5f7', helmet: '#d7262e', pants: '#3a3f47',
     wf: 0.76, wb: -0.7, wr: 0.32,
     build: function (b, s, d) {
       box(b, -0.25, 0.3, -0.16, 0.16, 0.3, 0.6, d.engine, 1);
@@ -498,6 +518,173 @@ function buildCycle(id) {
   };
 }
 
+/* ------------------------------------------------- modes with one design */
+
+/**
+ * A round body along the x axis.
+ * @param {Array<number[]>} rings [x, centre height, radius, optional side radius].
+ */
+function tube(b, rings, n, color, layer, paint) {
+  const at = function (ring, i) {
+    const a = (i / n) * Math.PI * 2;
+    return [ring[0], Math.cos(a) * (ring[3] || ring[2]), ring[1] + Math.sin(a) * ring[2]];
+  };
+  for (let k = 0; k < rings.length - 1; k++) {
+    const p = rings[k];
+    const q = rings[k + 1];
+    const ref = [(p[0] + q[0]) / 2, 0, (p[1] + q[1]) / 2];
+    for (let i = 0; i < n; i++) {
+      const quad = [at(p, i), at(q, i), at(q, i + 1), at(p, i + 1)];
+      b.poly(quad, (paint && paint(k, i)) || color, { layer: layer, ref: ref });
+    }
+  }
+}
+
+/** A flat panel of some thickness, from its outline seen from above. */
+function slab(b, outline, th, color, layer, under) {
+  const top = outline.map(function (p) { return [p[0], p[1], p[2] + th / 2]; });
+  const low = outline.map(function (p) { return [p[0], p[1], p[2] - th / 2]; });
+  const ref = [0, 0, 0];
+  outline.forEach(function (p) { for (let i = 0; i < 3; i++) ref[i] += p[i] / outline.length; });
+  b.poly(top, color, { layer: layer, ref: ref });
+  b.poly(low, under || color, { layer: layer, ref: ref });
+  for (let i = 0; i < outline.length; i++) {
+    const j = (i + 1) % outline.length;
+    b.poly([low[i], low[j], top[j], top[i]], color, { layer: layer, ref: ref });
+  }
+}
+
+/** Dark windows along a straight side, on both sides of a body. */
+function windows(b, x0, x1, count, y, z0, z1, layer) {
+  const step = (x1 - x0) / count;
+  [-1, 1].forEach(function (side) {
+    for (let i = 0; i < count; i++) {
+      const a = x0 + step * (i + 0.12);
+      const c = x0 + step * (i + 0.88);
+      b.poly([[a, side * y, z0], [c, side * y, z0], [c, side * y, z1], [a, side * y, z1]], GLASS, { layer: layer, ref: [(a + c) / 2, 0, (z0 + z1) / 2] });
+    }
+  });
+}
+
+const FLEET = {
+  plane: {
+    len: 5.4,
+    wid: 2,
+    build: function (b) {
+      const white = '#f6f8fb';
+      const red = '#e5322d';
+      [-1, 1].forEach(function (y) {
+        tube(b, [[0.95, 0.62, 0.2], [0.75, 0.62, 0.27], [-0.1, 0.64, 0.22], [-0.3, 0.64, 0.13]], 10, red, 0);
+        b.items.slice(-30).forEach(function (it) {
+          it.pts = it.pts.map(function (p) { return [p[0], p[1] + y * 1.15, p[2]]; });
+          it.ref = [it.ref[0], it.ref[1] + y * 1.15, it.ref[2]];
+        });
+        slab(b, [[0.95, y * 0.3, 0.84], [-0.55, y * 2.75, 1.08], [-0.98, y * 2.75, 1.08], [-0.5, y * 0.3, 0.84]], 0.09, '#dfe5ec', 1, '#b9c2cc');
+        slab(b, [[-0.5, y * 2.62, 1.1], [-0.95, y * 2.95, 1.42], [-1.15, y * 2.95, 1.42], [-0.96, y * 2.62, 1.1]], 0.06, red, 1);
+        slab(b, [[-1.95, y * 0.14, 1.16], [-2.5, y * 1.12, 1.24], [-2.75, y * 1.12, 1.24], [-2.6, y * 0.14, 1.16]], 0.07, '#dfe5ec', 2);
+      });
+      tube(b, [[2.72, 0.9, 0.04], [2.5, 0.93, 0.2], [2.1, 0.97, 0.34], [1.5, 1, 0.42], [-1.2, 1, 0.42], [-2.1, 1.08, 0.27], [-2.7, 1.16, 0.08]], 14, white, 2, function (k, i) {
+        // A cockpit band up front, and a red belly line down the sides.
+        if (k === 2 && i >= 2 && i <= 4) return GLASS;
+        return null;
+      });
+      windows(b, -1.3, 1.35, 9, 0.425, 1.02, 1.14, 3);
+      const fin = [[-1.75, 0, 1.3], [-2.45, 0, 2.15], [-2.85, 0, 2.15], [-2.62, 0, 1.22]];
+      [-0.05, 0.05].forEach(function (y) {
+        b.poly(fin.map(function (p) { return [p[0], y, p[2]]; }), red, { layer: 3, ref: [-2.3, 0, 1.7] });
+      });
+    }
+  },
+  bus: {
+    len: 7.2,
+    wid: 2.3,
+    build: function (b, s) {
+      const body = '#ffb020';
+      const wc = { tyre: TYRE.tyre, rim: TYRE.rim, hub: TYRE.hub };
+      [2.2, -2.1].forEach(function (x) {
+        [-1, 1].forEach(function (y) { wheel(b, x, y * 0.98, 0.46, 0.46, 0.3, -s.spin, wc, { layer: 0 }); });
+      });
+      prism(b, [[-3.5, 0.4], [3.45, 0.4], [3.58, 0.62], [3.56, 1.4], [3.36, 2.6], [3.2, 2.72], [-3.45, 2.72], [-3.58, 2.55], [-3.58, 0.62]], 1.1, 1.04, body, {
+        edgeColor: { 5: '#fff7e6' },
+        edgeGlass: { 3: { color: GLASS, k: 0.86 }, 7: { color: GLASS, k: 0.5 } }
+      });
+      windows(b, -3.3, 3.1, 7, 1.085, 1.5, 2.3, 2);
+      [-1, 1].forEach(function (y) {
+        b.poly([[-3.5, y * 1.1, 1.0], [3.5, y * 1.1, 1.0], [3.5, y * 1.1, 1.18], [-3.5, y * 1.1, 1.18]], '#d8402f', { layer: 2, ref: [0, 0, 1] });
+        b.poly([[3.6, y * 0.6, 0.8], [3.6, y * 0.95, 0.8], [3.6, y * 0.95, 1.02], [3.6, y * 0.6, 1.02]], '#fff3d1', { layer: 3, ref: [0, 0, 0.9], flat: true });
+      });
+      box(b, -2.6, -0.6, -0.7, 0.7, 2.72, 2.95, '#8a5a34', 3);
+      box(b, -0.3, 0.9, -0.6, 0.6, 2.72, 2.9, '#3c6ea8', 3);
+    }
+  },
+  train: {
+    len: 10.6,
+    wid: 2,
+    build: function (b) {
+      const blue = '#1f63c6';
+      const white = '#f4f6f9';
+      box(b, -5.1, -0.35, -0.75, 0.75, 0.18, 0.5, '#33383f', 0);
+      box(b, 0, 4.4, -0.75, 0.75, 0.18, 0.5, '#33383f', 0);
+      prism(b, [[-5.2, 0.5], [-0.3, 0.5], [-0.3, 2.3], [-5.2, 2.3]], 0.95, 0.88, white, { edgeColor: { 2: '#dfe5ec' } });
+      prism(b, [[0, 0.5], [4.7, 0.5], [5.35, 0.75], [5.1, 1.2], [3.7, 2.18], [3.3, 2.3], [0, 2.3]], 0.95, 0.88, white, {
+        edgeColor: { 2: blue, 5: '#dfe5ec' },
+        edgeGlass: { 3: { color: GLASS, k: 0.8 } }
+      });
+      windows(b, -5, -0.5, 6, 0.93, 1.35, 1.9, 2);
+      windows(b, 0.2, 3.4, 4, 0.93, 1.35, 1.9, 2);
+      [-1, 1].forEach(function (y) {
+        [[-5.2, -0.3], [0, 5]].forEach(function (x) {
+          b.poly([[x[0], y * 0.955, 0.62], [x[1], y * 0.955, 0.62], [x[1], y * 0.945, 1.08], [x[0], y * 0.945, 1.08]], blue, { layer: 2, ref: [(x[0] + x[1]) / 2, 0, 0.8] });
+        });
+      });
+    }
+  },
+  boat: {
+    len: 6,
+    wid: 2.1,
+    build: function (b) {
+      const rim = [[3.1, 0, 1.05], [1.7, 0.78, 0.9], [0, 1.05, 0.82], [-2.6, 0.95, 0.82], [-2.6, -0.95, 0.82], [0, -1.05, 0.82], [1.7, -0.78, 0.9]];
+      const keel = [[2.2, 0, 0.1], [1.1, 0.42, 0.06], [0, 0.68, 0.05], [-2.4, 0.66, 0.05], [-2.4, -0.66, 0.05], [0, -0.68, 0.05], [1.1, -0.42, 0.06]];
+      for (let i = 0; i < rim.length; i++) {
+        const j = (i + 1) % rim.length;
+        const mid = function (p, q) { return p.map(function (v, k) { return v + (q[k] - v) * 0.42; }); };
+        const a = mid(keel[i], rim[i]);
+        const c = mid(keel[j], rim[j]);
+        b.poly([keel[i], keel[j], c, a], '#c8352b', { layer: 0, ref: [0, 0, 0.5] });
+        b.poly([a, c, rim[j], rim[i]], '#f7f9fb', { layer: 0, ref: [0, 0, 0.5] });
+      }
+      b.poly(rim, '#d9a868', { layer: 1, ref: [0, 0, 0] });
+      prism(b, [[-1.9, 0.85], [0.9, 0.85], [0.35, 1.75], [-1.8, 1.75]], 0.68, 0.6, '#f7f9fb', {
+        layer: 2, glass: GLASS, glassK: 0.72, edgeGlass: { 1: { color: GLASS, k: 0.78 } }, edgeColor: { 2: '#1f63c6' }
+      });
+      b.line([-0.9, 0, 1.75], [-0.9, 0, 2.6], 0.06, '#5b6168', 3);
+      b.poly([[-0.9, 0.01, 2.6], [-1.55, 0.01, 2.42], [-0.9, 0.01, 2.24]], '#ee1c25', { layer: 3, flat: true });
+      b.poly([[-0.9, -0.01, 2.24], [-1.55, -0.01, 2.42], [-0.9, -0.01, 2.6]], '#ee1c25', { layer: 3, flat: true });
+    }
+  },
+  walk: {
+    len: 0.9,
+    wid: 0.7,
+    build: function (b, s) {
+      const swing = Math.sin(s.spin * 0.5);
+      [-1, 1].forEach(function (y) {
+        const a = swing * y;
+        leg(b, [0, y * 0.11, 0.92], [0.3 * a, y * 0.11, 0.06 + 0.1 * Math.max(0, -a)], 0.45, 0.45, 0.15, '#2e3a52', '#2e3a52', '#6b4630');
+      });
+      b.line([0, 0, 0.95], [0.05, 0, 1.42], 0.36, '#f26b1d');
+      box(b, -0.42, -0.16, -0.2, 0.2, 0.92, 1.5, '#1f7a5c', 1);
+      b.line([-0.3, -0.2, 1.55], [-0.3, 0.2, 1.55], 0.14, '#d8b04a', 2);
+      [-1, 1].forEach(function (y) {
+        const a = -swing * y;
+        b.line([0.05, y * 0.22, 1.38], [0.16 + 0.12 * a, y * 0.27, 1.08], 0.1, '#f26b1d');
+        b.line([0.16 + 0.12 * a, y * 0.27, 1.08], [0.36 + 0.16 * a, y * 0.25, 1.1], 0.085, '#c8906b');
+      });
+      b.ball([0.08, 0, 1.66], 0.15, '#c8906b', 2);
+      b.ball([0.06, 0, 1.73], 0.155, '#ee1c25', 2);
+    }
+  }
+};
+
 const MODEL_CACHE = new Map();
 
 /**
@@ -508,6 +695,11 @@ const MODEL_CACHE = new Map();
  * @returns {{len: number, wid: number, kind: string, build: Function}|null}
  */
 export function modelFor(mode, designs) {
+  if (Object.prototype.hasOwnProperty.call(FLEET, mode)) {
+    const one = FLEET[mode];
+    one.kind = mode;
+    return one;
+  }
   if (!Object.prototype.hasOwnProperty.call(DEFAULT_DESIGNS, mode)) return null;
   const id = (designs && designs[mode]) || DEFAULT_DESIGNS[mode];
   if (id === 'flat') return null;
@@ -550,10 +742,11 @@ function pathOf(ctx, s) {
  * @param {CanvasRenderingContext2D} ctx Target.
  * @param {object} model From modelFor.
  * @param {{f: number, sin: number, cos: number, sx: number, sy: number}} cam Camera.
- * @param {{gx: number, gy: number, hx: number, hy: number, ppm: number, spin?: number, lean?: number, bob?: number, alpha?: number, halo?: string}} o
+ * @param {{gx: number, gy: number, hx: number, hy: number, ppm: number, spin?: number, lean?: number, bob?: number, alpha?: number, halo?: string, lift?: number}} o
  *   Ground position, unit heading in the ground frame, ground pixels per
  *   metre, wheel turn in radians, lean to the left in radians, body bob in
- *   metres, opacity, and an optional halo colour drawn under the shadow.
+ *   metres, opacity, an optional halo colour drawn under the shadow, and
+ *   `lift`, the height of the whole model in ground pixels.
  * @returns {void}
  */
 export function drawModel(ctx, model, cam, o) {
@@ -564,6 +757,7 @@ export function drawModel(ctx, model, cam, o) {
   const hx = o.hx;
   const hy = o.hy;
   const bob = o.bob || 0;
+  const lift = o.lift || 0;
 
   const toGround = function (p, noLean) {
     let y = p[1];
@@ -573,7 +767,7 @@ export function drawModel(ctx, model, cam, o) {
       z = -y * sl + z * cl;
       y = y2;
     }
-    return [o.gx + ppm * (p[0] * hx - y * hy), o.gy + ppm * (p[0] * hy + y * hx), ppm * z];
+    return [o.gx + ppm * (p[0] * hx - y * hy), o.gy + ppm * (p[0] * hy + y * hx), ppm * z + (noLean ? 0 : lift)];
   };
   const camPos = [0, -cam.f * cam.sin, cam.f * cam.cos];
 
@@ -582,16 +776,23 @@ export function drawModel(ctx, model, cam, o) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Contact shadow: two soft layers under the footprint, over an optional
-  // light halo that keeps a dark vehicle readable on a dark map.
-  const layers = [[1.25, 0.1], [1.04, 0.2]];
+  // Contact shadow: soft layers under the footprint, over an optional light
+  // halo that keeps a dark vehicle readable on a dark map.
+  // Off the ground it spreads and pales with height, and slides away from the
+  // light.
+  const high = Math.min(1, lift / (ppm * 5));
+  const layers = [];
+  for (let i = 0; i < 7; i++) {
+    layers.push([lerpSize(1.42, 0.86, i / 6) * (1 - 0.28 * high) - 0.5 * high * (i / 6) * 0.6, 0.062 - 0.022 * high]);
+  }
+  const drop = lift * 0.35;
   if (o.halo) layers.unshift([1.6, 0, o.halo]);
   layers.forEach(function (layer) {
     const pts = [];
     for (let i = 0; i < 18; i++) {
       const a = (i / 18) * Math.PI * 2;
       const g = toGround([Math.cos(a) * model.len * 0.5 * layer[0], Math.sin(a) * model.wid * 0.62 * layer[0], 0], true);
-      pts.push(project(cam, g[0], g[1], 0));
+      pts.push(project(cam, g[0] + drop, g[1] - drop * 0.4, 0));
     }
     ctx.fillStyle = layer[2] || 'rgba(0,0,0,' + layer[1] + ')';
     pathOf(ctx, pts);

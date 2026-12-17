@@ -36,7 +36,7 @@ const MAX_LOADED = 700;
  */
 // The 256 px tiles decode to roughly 0.26 MB each, so 3200 pinned bounds decoded-tile memory near 850 MB worst case.
 // Phones get a lower ceiling: an iPhone tab dies long before 850 MB of decoded tiles.
-const LOW_MEMORY_DEVICE = (function () {
+export const LOW_MEMORY_DEVICE = (function () {
   if (typeof navigator === 'undefined') return false;
   const mem = Number(navigator.deviceMemory);
   if (mem > 0 && mem <= 4) return true;
@@ -98,6 +98,16 @@ function abortError() {
   return e;
 }
 
+/**
+ * Whether a picture can be drawn right now. An ImageBitmap has no `complete`:
+ * having one at all means it is ready.
+ * @param {HTMLImageElement|ImageBitmap|null} img A tile picture.
+ * @returns {boolean} True when drawImage would paint it.
+ */
+function ready(img) {
+  return Boolean(img) && img.complete !== false;
+}
+
 export class TileCache {
   /**
    * @param {{template: string, subdomains: string[], size: number, zoomBias: number, minZoom: number, maxZoom: number}} tilesSpec
@@ -116,6 +126,12 @@ export class TileCache {
     this.pinned = new Map();
     /** @type {boolean} True once dispose has run. */
     this.disposed = false;
+    /** @type {number} Loaded tiles kept beyond the pinned ones. */
+    this.maxLoaded = MAX_LOADED;
+    /** @type {number} Ceiling on pinned tiles. */
+    this.maxPinned = MAX_PINNED;
+    /** @type {number} Ceiling on one load attempt, in milliseconds. */
+    this.timeoutMs = LOAD_TIMEOUT_MS;
   }
 
   /**
@@ -144,7 +160,7 @@ export class TileCache {
         // Touch: re-inserting moves the key to the most recent position.
         this.entries.delete(key);
         this.entries.set(key, found);
-        return found.img && found.img.complete ? found.img : null;
+        return ready(found.img) ? found.img : null;
       }
       if (found.state !== 'loading') this._retryIfDue(key, z, wx, y, found);
       return null;
@@ -226,7 +242,7 @@ export class TileCache {
    */
   _resident(key) {
     const entry = this.entries.get(key);
-    return Boolean(entry && entry.state === 'ok' && entry.img && entry.img.complete);
+    return Boolean(entry && entry.state === 'ok' && ready(entry.img));
   }
 
   /**
@@ -322,7 +338,7 @@ export class TileCache {
    * @returns {number} The pin ceiling.
    */
   pinCapacity() {
-    return MAX_PINNED;
+    return this.maxPinned;
   }
 
   /**
@@ -394,7 +410,7 @@ export class TileCache {
       const key = items[i].key;
       const held = this.pinned.get(key);
       if (held !== undefined) this.pinned.set(key, held + 1);
-      else if (this.pinned.size < MAX_PINNED) this.pinned.set(key, 1);
+      else if (this.pinned.size < this.maxPinned) this.pinned.set(key, 1);
     }
   }
 
@@ -620,7 +636,7 @@ export class TileCache {
         if (timer) clearTimeout(timer);
         timer = 0;
         const img = entry.img;
-        if (img) {
+        if (img && 'onload' in img) {
           img.onload = null;
           img.onerror = null;
         }
@@ -651,27 +667,43 @@ export class TileCache {
       }
       entry.settle = settle;
 
-      const img = new Image();
-      entry.img = img;
-      img.crossOrigin = 'anonymous';
-      img.decoding = 'async';
-      img.onload = function () {
-        settle(!self.disposed);
-      };
-      img.onerror = function () {
-        settle(false);
-      };
       // A request that never answers has to end as a failed attempt, otherwise
       // the entry would sit in the loading state and anything awaiting it would
       // wait for good.
       timer = setTimeout(function () {
         timer = 0;
         settle(false);
-      }, LOAD_TIMEOUT_MS);
-      img.src = self._url(z, x, y, attempt);
+      }, self.timeoutMs);
+      self._request(z, x, y, attempt, entry, settle);
     });
 
     return entry;
+  }
+
+  /**
+   * Put one tile's picture on its entry and settle it. The one step a cache
+   * that makes its tiles instead of downloading them has to replace.
+   * @param {number} z Tile zoom.
+   * @param {number} x Wrapped tile column.
+   * @param {number} y Tile row.
+   * @param {number} attempt Zero based attempt index.
+   * @param {object} entry The cache entry to fill.
+   * @param {function(boolean): void} settle Ends the attempt.
+   * @returns {void}
+   */
+  _request(z, x, y, attempt, entry, settle) {
+    const self = this;
+    const img = new Image();
+    entry.img = img;
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = function () {
+      settle(!self.disposed);
+    };
+    img.onerror = function () {
+      settle(false);
+    };
+    img.src = this._url(z, x, y, attempt);
   }
 
   /**
@@ -702,7 +734,7 @@ export class TileCache {
    */
   _evict() {
     // Cheap precondition: evictable tiles are a subset of the loaded ones.
-    if (this.okCount <= MAX_LOADED) return;
+    if (this.okCount <= this.maxLoaded) return;
 
     const self = this;
     const candidates = [];
@@ -714,8 +746,11 @@ export class TileCache {
 
     // Map iteration is insertion order, and `get` re-inserts on a hit, so the
     // front of this list is the least recently used.
-    const over = candidates.length - MAX_LOADED;
+    const over = candidates.length - this.maxLoaded;
     for (let i = 0; i < over; i++) {
+      const entry = this.entries.get(candidates[i]);
+      // A painted tile is an ImageBitmap: hand its memory back now, not at GC.
+      if (entry && entry.img && typeof entry.img.close === 'function') entry.img.close();
       this.entries.delete(candidates[i]);
       this.okCount--;
     }

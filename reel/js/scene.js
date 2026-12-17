@@ -21,11 +21,12 @@ import {
   easeInOutCubic,
   easeInOutSine,
   easeOutBack
-} from './geo.js?v=e5';
-import { roadKey } from './routes.js?v=e5';
-import { composeTheme, roundRectPath } from './themes.js?v=e5';
-import { MODE_META, drawVehicle } from './vehicles.js?v=e5';
-import { modelFor, normalizeDesigns, drawModel, project, PX_PER_M } from './models.js?v=e5';
+} from './geo.js?v=e6';
+import { roadKey } from './routes.js?v=e6';
+import { composeTheme, roundRectPath } from './themes.js?v=e6';
+import { MODE_META, drawVehicle } from './vehicles.js?v=e6';
+import { modelFor, normalizeDesigns, drawModel, project, PX_PER_M } from './models.js?v=e6';
+import { drawPlaces } from './places.js?v=e6';
 
 /** Frames per second for every timeline and export. */
 export const FPS = 30;
@@ -69,20 +70,28 @@ const MAX_DURATION = 90;
 const LEG_SQUEEZE_FLOOR = 0.25;
 
 /** Base durations in seconds, at normal speed. */
+// The reel opens over the first stop, and only the first: every later place is
+// kept back until the trip sets off for it, and the whole route is the closing
+// shot. Title, pin and name are there on the very first frame, because that
+// frame is the cover picture when the video is posted.
 const D_INTRO = 2;
-const D_CAMOUT = 0.8;
-const D_ARRIVE = 0.75;
-const D_HOLD = 0.6;
+/** How far out the opening shot starts, in zoom levels, as it eases in. */
+const INTRO_PUSH = 0.55;
+/** And how far round, in radians, on the tilted view. */
+const INTRO_TURN = 0.3;
+const D_CAMOUT = 0.9;
+const D_ARRIVE = 0.95;
+const D_HOLD = 0.9;
 const D_OUTRO_MOVE = 1;
 // The closing shot of the whole trip. Long enough to read every stop while
 // the camera drifts and a light runs the route; never squeezed by MAX_DURATION.
-const D_OUTRO_HOLD = 4.2;
+const D_OUTRO_HOLD = 3.6;
 const OUTRO_DRIFT = 0.16;
 const D_FREEZE = 0.4;
 const D_POP = 0.45;
 const D_CHIP_FADE = 0.3;
 const D_PULSE = 0.6;
-const D_VEHICLE_IN = 0.15;
+const D_VEHICLE_IN = 0.3;
 const D_VEHICLE_OUT = 0.25;
 
 const CHIP_MAX_CHARS = 24;
@@ -111,6 +120,12 @@ const SAFE = {
   '16x9': { top: 48, bottom: 40, left: 48, right: 48, rail: 0 }
 };
 
+/**
+ * Height of the banner under the top inset, in unit pixels: the trip's title,
+ * and below it the line that says where the trip is right now.
+ */
+const BANNER = 168;
+
 /** Height of the credit lines above their baseline, plus a gap, in unit pixels. */
 const CREDIT_CLEAR = 36;
 
@@ -126,7 +141,7 @@ const CREDIT_CLEAR = 36;
  */
 function keepOutRects(dims, safe, u) {
   const rects = [
-    { left: 0, top: 0, w: dims.w, h: safe.top * u },
+    { left: 0, top: 0, w: dims.w, h: (safe.top + BANNER) * u },
     { left: 0, top: dims.h - (safe.bottom + CREDIT_CLEAR) * u, w: dims.w, h: (safe.bottom + CREDIT_CLEAR) * u },
     { left: 0, top: 0, w: safe.left * u, h: dims.h },
     { left: dims.w - safe.right * u, top: 0, w: safe.right * u, h: dims.h }
@@ -511,6 +526,24 @@ function fitZoom(bounds, dims, pad) {
 }
 
 /**
+ * How far the centre has moved when a camera move is part way through its
+ * zoom. Sliding the centre evenly while the zoom changes drags the map
+ * sideways at the close end; tying it to the scale makes the shot fall
+ * straight into the place, or rise straight out of it.
+ * @param {number} za Zoom at the start of the move.
+ * @param {number} zb Zoom at the end.
+ * @param {number} e Eased progress.
+ * @returns {number} Progress of the centre in [0, 1].
+ */
+function centreProgress(za, zb, e) {
+  const d = zb - za;
+  if (Math.abs(d) < 0.05) return e;
+  const straight = (1 - Math.pow(2, -d * e)) / (1 - Math.pow(2, -d));
+  // Small zooms barely differ from a slide: blend, so there is no jump.
+  return lerp(e, straight, clamp01(Math.abs(d) / 0.6));
+}
+
+/**
  * The camera at a point in time.
  * @param {object} tl A timeline from buildTimeline.
  * @param {number} t Seconds.
@@ -530,9 +563,10 @@ function cameraAt(tl, t) {
 
   if (seg.kind === 'move') {
     const e = easeInOutCubic(p);
+    const m = centreProgress(seg.from.zoom, seg.to.zoom, e);
     return {
-      cx: lerp(seg.from.cx, seg.to.cx, e),
-      cy: lerp(seg.from.cy, seg.to.cy, e),
+      cx: lerp(seg.from.cx, seg.to.cx, m),
+      cy: lerp(seg.from.cy, seg.to.cy, m),
       zoom: lerp(seg.from.zoom, seg.to.zoom, e)
     };
   }
@@ -627,7 +661,7 @@ export function buildTimeline(project) {
   // this only matters if SAFE grows.
   const clear = 40 * u;
   const pad = {
-    top: Math.max(dims.h * 0.14, safe.top * u + clear),
+    top: Math.max(dims.h * 0.14, (safe.top + BANNER) * u + clear * 2.2),
     bottom: Math.max(dims.h * 0.22, safe.bottom * u + clear),
     left: Math.max(dims.w * 0.16, safe.left * u + clear),
     right: Math.max(dims.w * 0.16, Math.max(safe.right, safe.rail) * u + clear)
@@ -672,8 +706,8 @@ export function buildTimeline(project) {
   const legCount = legs.length;
   let travel = legs.map(function (leg) {
     const raw = leg.mode === 'plane'
-      ? clamp(1.4 + leg.km / 2500, 1.8, 3.4)
-      : clamp(1.4 + leg.km / 800, 1.8, 3.2);
+      ? clamp(2.2 + leg.km / 1500, 2.6, 4.6)
+      : clamp(2 + leg.km / 260, 2.4, 5);
     return raw * speed;
   });
   let camOutDur = D_CAMOUT * speed;
@@ -707,9 +741,12 @@ export function buildTimeline(project) {
   // Segments and events.
   const segments = [];
   const legTimes = [];
-  const pinPop = new Array(stops.length).fill(0);
-  const chipIn = new Array(stops.length).fill(0);
-  const chipOut = new Array(stops.length).fill(null);
+  // `pinPop` is when a stop first shows itself: the first one from the start,
+  // each later one as the trip sets off for it. `land` is when the trip gets
+  // there, and `leave` when it moves on.
+  const pinPop = new Array(stops.length).fill(-1);
+  const land = new Array(stops.length).fill(0);
+  const leave = new Array(stops.length).fill(Infinity);
 
   // The tilted camera rides along each leg, so its resting views carry a
   // bearing (the way the next leg sets off) and a pitch as well.
@@ -738,9 +775,16 @@ export function buildTimeline(project) {
     return { cx: pt.x, cy: pt.y, zoom: legs[i].follow, pitch: PITCH_FOLLOW, bearing: legBearing(legs[i]) };
   };
 
-  segments.push({ kind: 'static', t0: 0, t1: introDur, cam: holds[0], a3: is3d ? holds3[0] : null, spin: [-ORBIT_INTRO, 0] });
-  pinPop[0] = 0.9 * speed;
-  chipIn[0] = 1.1 * speed;
+  segments.push({
+    kind: 'move',
+    t0: 0,
+    t1: introDur,
+    from: Object.assign({}, holds[0], { zoom: Math.max(ZOOM_MIN, holds[0].zoom - INTRO_PUSH) }),
+    to: holds[0],
+    a3: is3d ? Object.assign({}, holds3[0], { zoom: Math.max(ZOOM_MIN, holds3[0].zoom - INTRO_PUSH), bearing: holds3[0].bearing - INTRO_TURN }) : null,
+    b3: is3d ? holds3[0] : null
+  });
+  land[0] = 0.3 * speed;
 
   let cursor = introDur;
   for (let i = 0; i < legCount; i++) {
@@ -763,19 +807,16 @@ export function buildTimeline(project) {
       arrive1: arrive1,
       hold1: hold1
     });
-    pinPop[i + 1] = travel1 + 0.05 * speed;
-    chipIn[i + 1] = travel1 + 0.2 * speed;
-
-    // Chips older than this leg step aside while it plays.
-    for (let s = 0; s < i; s++) {
-      if (chipOut[s] === null) chipOut[s] = camOut0;
-    }
+    land[i + 1] = travel1 + 0.05 * speed;
+    pinPop[i + 1] = camOut0 + Math.min(0.45 * speed, camOutDur * 0.6);
+    leave[i] = camOut0;
     cursor = hold1;
   }
 
   const outroMove0 = cursor;
   const outroMove1 = outroMove0 + outroMoveDur;
   const duration = outroMove1 + outroHoldDur + freezeDur;
+  leave[legCount] = outroMove0;
   segments.push({ kind: 'move', t0: outroMove0, t1: outroMove1, from: holds[legCount], to: fitAll, a3: is3d ? holds3[legCount] : null, b3: wide3 });
   // The closing hold drifts in a touch, the same in both views; the freeze
   // at the very end holds that last frame still.
@@ -806,14 +847,15 @@ export function buildTimeline(project) {
     // distance. With every leg an arc this is the straight line total, exactly
     // as before.
     km: legs.reduce(function (sum, leg) { return sum + leg.km; }, 0),
-    times: { legs: legTimes, pinPop: pinPop, chipIn: chipIn, chipOut: chipOut },
+    times: { legs: legTimes, pinPop: pinPop, land: land, leave: leave },
+    /** Names around the route, from places.js. Attached once they have loaded. */
+    places: null,
+    /**
+     * Tile zoom levels to add, at most 0. A preview a third of the size of the
+     * video needs a fraction of the tiles; the export leaves this at 0.
+     */
+    detail: 0,
     outro: { move0: outroMove0, move1: outroMove1, holdEnd: outroMove1 + outroHoldDur },
-    title: {
-      in0: 0.25 * speed,
-      in1: 0.75 * speed,
-      out0: 1.55 * speed,
-      out1: 2.05 * speed
-    },
     popDur: D_POP * speed,
     chipFade: D_CHIP_FADE * speed,
     pulseDur: D_PULSE * speed,
@@ -831,45 +873,51 @@ export function buildTimeline(project) {
 // ground runs out. Pins, labels and the vehicle are drawn upright on top.
 
 const DEG = Math.PI / 180;
-const PITCH_HOLD = 56 * DEG;
-const PITCH_FOLLOW = 50 * DEG;
+const PITCH_HOLD = 60 * DEG;
+const PITCH_FOLLOW = 59 * DEG;
 const PITCH_WIDE = 34 * DEG;
 /** Focal length as a multiple of the frame height (or three quarters of a wide frame). */
-const FOCAL = 1.2;
+const FOCAL = 1;
 /** Ground pixels per screen pixel where the far ground ends in haze. */
-const S_MAX = 3;
+const S_MAX = 3.3;
 /** Ground scale where the haze starts to gather. */
-const HAZE_FROM = 1.7;
-/** Ground scale edges between render tiers; tier k renders at 1 / 2^k. */
-const TIER_EDGES = [1.3, 2.1];
+const HAZE_FROM = 2;
 /**
- * Tile levels each tier drops below the flat view's choice. Tilted ground is
- * foreshortened, so the flat view's double density would be thrown away; this
- * keeps about one tile texel per screen pixel and a third of the tiles.
+ * Ground scale edges between render tiers. Each tier is drawn at the size its
+ * nearest edge needs, so the road under the vehicle is as sharp as the rest.
  */
-const TIER_TILE_DROP = [1, 1, 2];
+const TIER_EDGES = [0.9, 1.5, 2.3];
+/**
+ * Tile levels downloaded maps drop once the view is tilted. Painted tiles are
+ * four times the size and need no such saving.
+ */
+const TILTED_DROP = 0.75;
 /** How much closer than the leg fit the camera rides while following. */
-const FOLLOW_LIFT = 0.75;
+const FOLLOW_LIFT = 0.85;
 const FOLLOW_BREATH = 0.28;
-/** The chase camera sits a little off the leg's line, so the vehicle shows its side. */
-const FOLLOW_SIDE = 0.32;
+/**
+ * The map leans toward the way the leg is heading, but never by more than
+ * about thirty degrees: north stays up, and the trip stays readable as a map.
+ */
+const FOLLOW_TURN = 0.42;
+/** A little extra turn, so a vehicle driving due north still shows its side. */
+const FOLLOW_SIDE = 0.14;
 /** Models read larger on the tilted view, where they are the hero of the shot. */
-const MODEL_BOOST_3D = 1.3;
-const ORBIT_INTRO = 0.4;
+const MODEL_BOOST_3D = 1.75;
 /**
  * Below this pitch the tilted camera is looking straight down, so the frame is
  * drawn by the flat renderer: the 3D reel ends exactly like the 2D one.
  */
 const FLAT_PITCH = 0.2 * DEG;
-/** Under this pitch the ground is barely foreshortened: tier 0 keeps full tile density. */
-const FULL_TILE_PITCH = 25 * DEG;
 /** The tilt up into the closing overview takes a little longer than a flat pull out. */
 const OUTRO_MOVE_3D = 1.6;
 /** Pin head height above the ground, in drawing units at unit scale. */
-const PIN_HEIGHT = 38;
+const PIN_HEIGHT = 58;
+/** Pin head radius, in unit pixels. */
+const PIN_R = 25;
 /** The 2D view draws models from a fixed three quarter camera. */
 const SPRITE_PITCH = 50 * DEG;
-const SPRITE_SCALE = 0.7;
+const SPRITE_SCALE = 1.1;
 
 /**
  * The chase camera glides along the leg blurred by a Gaussian this wide, as a
@@ -996,8 +1044,8 @@ function lerpAngle(a, b, p) {
 }
 
 /**
- * The one compass bearing the camera holds for a whole leg: start to end, or
- * start to the middle of a leg that comes back on itself. The map only ever
+ * The one compass bearing the camera holds for a whole leg, taken from where
+ * the leg ends up, or from its middle when it comes back on itself. The map only ever
  * turns between legs, eased, never while the vehicle is moving.
  * @param {object} leg A timeline leg.
  * @returns {number} Radians clockwise from north.
@@ -1010,7 +1058,8 @@ function legBearing(leg) {
   if (!(chord > (leg.path.len || 0) * 0.15)) b = glideCentre(leg, 0.5);
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  return (dx === 0 && dy === 0 ? 0 : Math.atan2(dx, -dy)) + FOLLOW_SIDE;
+  const d = Math.hypot(dx, dy);
+  return FOLLOW_SIDE + (d > 0 ? (dx / d) * FOLLOW_TURN : 0);
 }
 
 /**
@@ -1048,9 +1097,10 @@ function camera3At(tl, t) {
     const e = easeInOutCubic(p);
     const a = seg.a3;
     const b = seg.b3;
+    const m = centreProgress(a.zoom, b.zoom, e);
     return {
-      cx: lerp(a.cx, b.cx, e),
-      cy: lerp(a.cy, b.cy, e),
+      cx: lerp(a.cx, b.cx, m),
+      cy: lerp(a.cy, b.cy, m),
       zoom: lerp(a.zoom, b.zoom, e),
       pitch: lerp(a.pitch, b.pitch, e),
       bearing: lerpAngle(a.bearing, b.bearing, e)
@@ -1069,7 +1119,7 @@ function camera3At(tl, t) {
 
 /** Screen row the focus sits on: lower as the camera tilts, so more road shows ahead. */
 function focusRow(dims, pitch) {
-  return dims.h * (0.5 + 0.12 * clamp01((pitch - PITCH_WIDE) / (PITCH_HOLD - PITCH_WIDE)));
+  return dims.h * (0.5 + 0.07 * clamp01(pitch / PITCH_HOLD));
 }
 
 /**
@@ -1103,8 +1153,13 @@ function groundLayout(tl, cam) {
     const edge = k < TIER_EDGES.length ? TIER_EDGES[k] : Infinity;
     if (edge <= lo) continue;
     const hi = Math.min(edge, sTop);
+    // Full detail at the tier's near edge: across, one ground pixel there is
+    // 1 / s screen pixels, and away from the viewer the tilt squeezes it more.
+    const rx = 1 / lo;
     tiers.push({
       k: k,
+      rx: rx,
+      ry: Math.min(rx, (1.15 * cos) / (lo * lo)),
       sLo: lo,
       sHi: hi,
       gyLo: gyOf(lo / 1.03),
@@ -1141,8 +1196,8 @@ function groundLayout(tl, cam) {
  */
 function forEachTierTile(tl, cam, lay, tier, visit) {
   const spec = tl.theme.tiles;
-  const drop = tier.k === 0 && cam.pitch < FULL_TILE_PITCH ? 0 : TIER_TILE_DROP[tier.k];
-  const zt = clamp(Math.round(cam.zoom) + spec.zoomBias - drop, spec.minZoom, spec.maxZoom);
+  const drop = spec.painted ? 0 : TILTED_DROP * clamp01(cam.pitch / (25 * DEG));
+  const zt = clamp(Math.round(cam.zoom + Math.log2(tier.rx) + spec.zoomBias - drop + (tl.detail || 0)), spec.minZoom, spec.maxZoom);
   const n = Math.pow(2, zt);
   const sc = lay.scale;
   const cb = lay.cb;
@@ -1200,9 +1255,10 @@ function tierCanvas(k, w, h) {
 /** Paint one ground tier: tiles, theme tint, routes and landing rings. */
 function renderTier(tl, cam, lay, tier, tiles, t, view, outScale) {
   const dims = tl.dims;
-  const r = Math.pow(2, -tier.k) * outScale;
-  const w = Math.max(1, Math.ceil(2 * tier.halfW * r));
-  const h = Math.max(1, Math.ceil((tier.gyHi - tier.gyLo) * r));
+  const rx = tier.rx * outScale;
+  const ry = tier.ry * outScale;
+  const w = Math.max(1, Math.ceil(2 * tier.halfW * rx));
+  const h = Math.max(1, Math.ceil((tier.gyHi - tier.gyLo) * ry));
   const cv = tierCanvas(tier.k, w, h);
   const c = cv.getContext('2d');
   c.setTransform(1, 0, 0, 1, 0, 0);
@@ -1211,7 +1267,7 @@ function renderTier(tl, cam, lay, tier, tiles, t, view, outScale) {
   c.setLineDash([]);
   clearShadow(c);
   c.imageSmoothingEnabled = true;
-  c.imageSmoothingQuality = 'high';
+  c.imageSmoothingQuality = tl.detail < 0 ? 'low' : 'high';
   c.fillStyle = tl.theme.bg;
   c.fillRect(0, 0, w, h);
 
@@ -1220,16 +1276,16 @@ function renderTier(tl, cam, lay, tier, tiles, t, view, outScale) {
   const cb = lay.cb;
   const sb = lay.sb;
   c.setTransform(
-    r * cb, -r * sb, r * sb, r * cb,
-    r * (tier.halfW - (cb * dims.w) / 2 - (sb * dims.h) / 2),
-    r * (tier.gyHi + (sb * dims.w) / 2 - (cb * dims.h) / 2)
+    rx * cb, -ry * sb, rx * sb, ry * cb,
+    rx * (tier.halfW - (cb * dims.w) / 2 - (sb * dims.h) / 2),
+    ry * (tier.gyHi + (sb * dims.w) / 2 - (cb * dims.h) / 2)
   );
 
   if (tiles && typeof tiles.get === 'function') {
     const spec = tiles.spec || tl.theme.tiles;
     forEachTierTile(tl, cam, lay, tier, function (z, tx, ty, n) {
       const span = lay.scale / n;
-      drawTileOrAncestor(c, tiles, spec, z, tx, ty, tx * span + view.ox, ty * span + view.oy, span + 0.75 / r);
+      drawTileOrAncestor(c, tiles, spec, z, tx, ty, tx * span + view.ox, ty * span + view.oy, span + 0.75 / ry);
     });
   }
 
@@ -1243,12 +1299,13 @@ function renderTier(tl, cam, lay, tier, tiles, t, view, outScale) {
   }
 
   const keep = shadowScale;
-  shadowScale = r;
+  shadowScale = Math.sqrt(rx * ry);
+  drawPlan(c, tl, t, view);
   drawTrails(c, tl, t, view);
   drawSweep(c, tl, t, view);
   drawPulses(c, tl, t, view);
   shadowScale = keep;
-  return { cv: cv, r: r };
+  return { cv: cv, rx: rx, ry: ry };
 }
 
 /** Lay the tiers onto the frame, one thin band per distance. */
@@ -1276,7 +1333,7 @@ function warpGround(ctx, tl, lay, out) {
     const g0 = gyAt(y);
     const g1 = gyAt(y1 + 0.6);
     const half = (dims.w / 2) * sm;
-    ctx.drawImage(o.cv, (tier.halfW - half) * o.r, (tier.gyHi - g0) * o.r, 2 * half * o.r, (g0 - g1) * o.r, 0, y, dims.w, y1 + 0.6 - y);
+    ctx.drawImage(o.cv, (tier.halfW - half) * o.rx, (tier.gyHi - g0) * o.ry, 2 * half * o.rx, (g0 - g1) * o.ry, 0, y, dims.w, y1 + 0.6 - y);
     y = y1;
   }
   ctx.imageSmoothingQuality = quality;
@@ -1316,17 +1373,20 @@ function drawGround3d(ctx, tl, t, tiles, cam) {
   const view = {
     scale: lay.scale,
     ox: dims.w / 2 - cam.cx * lay.scale,
-    oy: dims.h / 2 - cam.cy * lay.scale
+    oy: dims.h / 2 - cam.cy * lay.scale,
+    lineK: lineScale(tl, cam.pitch)
   };
-  // A preview canvas is smaller than drawing space; the tiers need not be.
-  const outScale = Math.min(1, shadowScale);
+  // A preview canvas is smaller than drawing space, so its tiers are too, and a
+  // little smaller again: playing smoothly matters more there than the last
+  // bit of sharpness. The export always draws in full.
+  const outScale = Math.min(1, shadowScale) * (tl.detail < 0 ? 0.8 : 1);
   const out = lay.tiers.map(function (tier) {
     return renderTier(tl, cam, lay, tier, tiles, t, view, outScale);
   });
   warpGround(ctx, tl, lay, out);
   drawSky(ctx, tl, lay);
   drawVignette(ctx, tl);
-  view.p3 = { f: lay.f, sin: lay.sin, cos: lay.cos, sx: dims.w / 2, sy: lay.fy, cb: lay.cb, sb: lay.sb, W: dims.w, H: dims.h, cutY: lay.cutY, pitch: cam.pitch };
+  view.p3 = { f: lay.f, sin: lay.sin, cos: lay.cos, sx: dims.w / 2, sy: lay.fy, cb: lay.cb, sb: lay.sb, W: dims.w, H: dims.h, cutY: lay.cutY, pitch: cam.pitch, hazeY: lay.hazeY };
   return view;
 }
 
@@ -1379,7 +1439,7 @@ function drawSweep(ctx, tl, t, view) {
   const head = easeInOutSine(p) * total;
   const tail = total * 0.22;
   const fade = Math.sin(Math.PI * p);
-  const u = tl.u;
+  const u = tl.u * (view.lineK || 1);
 
   ctx.save();
   ctx.lineCap = 'round';
@@ -1420,12 +1480,13 @@ function drawSweep(ctx, tl, t, view) {
  * @param {{cx: number, cy: number, zoom: number}} cam Camera.
  * @param {{w: number, h: number}} dims Drawing space size.
  * @param {object} spec A theme's tiles spec.
+ * @param {number} [detail] Zoom levels to add, from the timeline.
  * @returns {{zt: number, n: number, scale: number, span: number, x0: number, x1: number, y0: number, y1: number}}
  *   Integer tile zoom, world tile count, pixel scale, tile span in output
  *   pixels, and the inclusive tile index range.
  */
-function tileWindow(cam, dims, spec) {
-  const zt = clamp(Math.round(cam.zoom) + spec.zoomBias, spec.minZoom, spec.maxZoom);
+function tileWindow(cam, dims, spec, detail) {
+  const zt = clamp(Math.round(cam.zoom + spec.zoomBias + (detail || 0)), spec.minZoom, spec.maxZoom);
   const n = Math.pow(2, zt);
   const scale = 256 * Math.pow(2, cam.zoom);
   const span = 256 * Math.pow(2, cam.zoom - zt);
@@ -1472,7 +1533,7 @@ function forEachFrameTile(timeline, frame, visit) {
     return;
   }
   const cam = cameraAt(timeline, t);
-  const win = tileWindow(cam, timeline.dims, timeline.theme.tiles);
+  const win = tileWindow(cam, timeline.dims, timeline.theme.tiles, timeline.detail);
 
   for (let ty = win.y0; ty <= win.y1; ty++) {
     for (let tx = win.x0; tx <= win.x1; tx++) {
@@ -1563,11 +1624,13 @@ function legProgress(tl, i, t) {
 function activeVehicle(tl, t) {
   for (let i = 0; i < tl.legs.length; i++) {
     const L = tl.times.legs[i];
-    if (t < L.travel0) return null;
+    // It drops in while the camera is still pulling out of the stop.
+    const from = L.travel0 - Math.min(tl.vehicleIn * 1.6, (L.travel0 - L.camOut0) * 0.8);
+    if (t < from) return null;
     if (t <= L.travel1 + tl.vehicleOut) {
       const p = clamp01((t - L.travel0) / Math.max(1e-6, L.travel1 - L.travel0));
       let alpha = 1;
-      if (t < L.travel0 + tl.vehicleIn) alpha = clamp01((t - L.travel0) / tl.vehicleIn);
+      if (t < from + tl.vehicleIn) alpha = clamp01((t - from) / tl.vehicleIn);
       else if (t > L.travel1) alpha = clamp01(1 - (t - L.travel1) / tl.vehicleOut);
       return { leg: i, p: p, f: easeInOutSine(p), alpha: alpha };
     }
@@ -1575,41 +1638,52 @@ function activeVehicle(tl, t) {
   return null;
 }
 
+/** Opacity of something shown from a to b, with a fade at each end. */
+function within(t, a, b, fade) {
+  const f = Math.max(1e-6, Math.min(fade, (b - a) * 0.45));
+  return Math.min(clamp01((t - a) / f), clamp01((b - t) / f));
+}
+
 /**
- * Chip opacity for a stop.
+ * Label opacity for a stop. At any moment two are named: the one behind and
+ * the one ahead, so the reel always says where the trip is going next, and
+ * never gives away what comes after. The closing shot names them all.
  * @param {object} tl Timeline.
  * @param {number} s Stop index.
  * @param {number} t Seconds.
  * @returns {number} Opacity in [0, 1].
  */
 function chipAlpha(tl, s, t) {
-  const inAt = tl.times.chipIn[s];
-  if (t < inAt) return 0;
-  let a = clamp01((t - inAt) / Math.max(1e-6, tl.chipFade));
-  const outAt = tl.times.chipOut[s];
-  if (outAt !== null && t > outAt) {
-    a = Math.min(a, clamp01(1 - (t - outAt) / Math.max(1e-6, tl.chipFade)));
-  }
-  if (t > tl.outro.move0) {
-    const back = clamp01((t - tl.outro.move0) / Math.max(1e-6, tl.outro.move1 - tl.outro.move0));
-    if (back > a) a = back;
-  }
-  return a;
+  const T = tl.times;
+  const fade = tl.chipFade;
+  const until = s + 1 < tl.stops.length ? T.land[s + 1] + fade : Infinity;
+  const closing = clamp01((t - tl.outro.move0) / Math.max(1e-6, tl.outro.move1 - tl.outro.move0));
+  return Math.max(within(t, T.pinPop[s], until, fade), closing);
 }
 
 /**
- * Title card opacity.
- * @param {object} tl Timeline.
- * @param {number} t Seconds.
- * @returns {number} Opacity in [0, 1].
+ * How much a stop is being celebrated: rises with a small overshoot as the
+ * trip arrives, and settles again as it leaves.
+ * @returns {number} About 0 to 1.
  */
-function titleAlpha(tl, t) {
-  const T = tl.title;
-  if (t <= T.in0) return 0;
-  if (t < T.in1) return easeInOutCubic((t - T.in0) / Math.max(1e-6, T.in1 - T.in0));
-  if (t <= T.out0) return 1;
-  if (t < T.out1) return 1 - easeInOutCubic((t - T.out0) / Math.max(1e-6, T.out1 - T.out0));
-  return 0;
+function arrival(tl, s, t) {
+  const up = clamp01((t - tl.times.land[s]) / (0.4 * tl.speed));
+  if (up <= 0) return 0;
+  const down = clamp01((t - tl.times.leave[s]) / (0.35 * tl.speed));
+  return easeOutBack(up) * (1 - easeInOutCubic(down));
+}
+
+/**
+ * Line width multiplier for a camera pitch. Up close on the tilted ground the
+ * route is the hero; from straight above it must not swallow the map.
+ */
+function lineScale(tl, pitch) {
+  return tl.is3d ? lerp(0.8, 1.3, clamp01(pitch / PITCH_FOLLOW)) : 1;
+}
+
+/** The one strong colour of a style, for text and dots as well as the line. */
+function accentOf(theme) {
+  return theme.route.color || (theme.route.gradient ? theme.route.gradient[0] : theme.pin.fill);
 }
 
 /**
@@ -1865,7 +1939,7 @@ function drawTiles(ctx, tl, cam, tiles) {
   if (!tiles || typeof tiles.get !== 'function') return;
   const dims = tl.dims;
   const spec = tiles.spec || tl.theme.tiles;
-  const win = tileWindow(cam, dims, tl.theme.tiles);
+  const win = tileWindow(cam, dims, tl.theme.tiles, tl.detail);
   const ox = dims.w / 2 - cam.cx * win.scale;
   const oy = dims.h / 2 - cam.cy * win.scale;
   // Half a pixel of overdraw hides the hairline seams between neighbours.
@@ -1933,6 +2007,46 @@ function drawVignette(ctx, tl) {
 }
 
 /**
+ * Layer 3b: the way to the next stop, as a dotted line. It runs out ahead as the
+ * camera pulls back, then the vehicle eats it up. Legs after this one are not
+ * drawn: the reel does not show where it is going before it goes there.
+ * @param {CanvasRenderingContext2D} ctx Target context.
+ * @param {object} tl Timeline.
+ * @param {number} t Seconds.
+ * @param {{scale: number, ox: number, oy: number}} view Projection.
+ * @returns {void}
+ */
+function drawPlan(ctx, tl, t, view) {
+  const legs = tl.legs;
+  const T = tl.times;
+  let i = 0;
+  while (i < legs.length && t >= T.legs[i].travel1) i++;
+  if (i >= legs.length || t <= T.leave[i]) return;
+  const path = legs[i].path;
+  const f0 = legProgress(tl, i, t);
+  const f1 = easeInOutSine(clamp01((t - T.leave[i]) / Math.max(1e-6, (T.legs[i].travel0 - T.leave[i]) * 0.8)));
+  if (f1 <= f0) return;
+
+  const u = tl.u * (view.lineK || 1);
+  const dark = !isLightColor(tl.theme.bg);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([0.1, 17 * u]);
+  // Counted from the start of the leg, so the dots hold still while the line in
+  // front of the vehicle gets shorter.
+  ctx.lineDashOffset = f0 * path.len * view.scale;
+  traceGeom(ctx, path.kind === 'road' ? pickLevel(path, view.scale) : path, f0, f1, view);
+  ctx.strokeStyle = dark ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.95)';
+  ctx.lineWidth = 12 * u;
+  ctx.stroke();
+  ctx.strokeStyle = accentOf(tl.theme);
+  ctx.lineWidth = 7.5 * u;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
  * Layer 4: the route drawn so far.
  *
  * A road leg draws from the coarsest detail tier that still holds under a pixel
@@ -1949,7 +2063,7 @@ function drawVignette(ctx, tl) {
 function drawTrails(ctx, tl, t, view) {
   const route = tl.theme.route;
   const legs = tl.legs;
-  const u = tl.u;
+  const u = tl.u * (view.lineK || 1);
 
   const progress = new Array(legs.length);
   let head = null;
@@ -2079,18 +2193,18 @@ function drawPulses(ctx, tl, t, view) {
   const u = tl.u;
   ctx.save();
   for (let s = 0; s < tl.world.length; s++) {
-    const at = tl.times.pinPop[s];
+    const at = tl.times.land[s];
     if (t < at || t >= at + tl.pulseDur) continue;
     const p = (t - at) / tl.pulseDur;
     const grow = 1 - (1 - p) * (1 - p);
-    ctx.globalAlpha = 0.5 * (1 - p);
+    ctx.globalAlpha = 0.7 * (1 - p);
     ctx.strokeStyle = tl.theme.pin.fill;
-    ctx.lineWidth = 3 * u;
+    ctx.lineWidth = lerp(16, 3, p) * u;
     ctx.beginPath();
     ctx.arc(
       tl.world[s].x * view.scale + view.ox,
       tl.world[s].y * view.scale + view.oy,
-      lerp(10 * u, 34 * u, grow),
+      lerp(14 * u, 120 * u, grow),
       0,
       Math.PI * 2
     );
@@ -2110,55 +2224,76 @@ function drawPulses(ctx, tl, t, view) {
 function drawPins(ctx, tl, t, view) {
   const u = tl.u;
   const pin = tl.theme.pin;
+  const solidInk = isLightColor(pin.fill) ? '#14181d' : '#ffffff';
+  const closing = clamp01((t - tl.outro.move0) / Math.max(1e-6, tl.outro.move1 - tl.outro.move0));
 
   ctx.save();
-  for (let s = 0; s < tl.world.length; s++) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Later stops first, so where two share a spot the one being visited wins,
+  // and on the way out the first stop does.
+  for (let s = tl.world.length - 1; s >= 0; s--) {
     const at = tl.times.pinPop[s];
     if (t < at) continue;
     const k = easeOutBack(clamp01((t - at) / tl.popDur));
     if (k <= 0) continue;
+    const hit = arrival(tl, s, t);
     let x = tl.world[s].x * view.scale + view.ox;
     let y = tl.world[s].y * view.scale + view.oy;
-    let r = 10 * u * k;
+    let r = PIN_R * u * k * (1 + 0.28 * hit);
 
     // Tilted, a pin stands on a short stem over its own ground shadow.
     if (view.p3) {
       const base = screenOf(view, tl.world[s].x, tl.world[s].y, 0);
-      if (!base.ok || base.y < view.p3.cutY) continue;
-      const kk = clamp(base.k, 0.45, 1.6);
-      // How tilted the view is: the stem, its shadow and the larger head
-      // fade into the flat pin as the camera levels out.
+      if (!base.ok || base.y < view.p3.cutY + 20 * u) continue;
+      const kk = clamp(base.k, 0.5, 1.4);
+      // How tilted the view is: the stem and its shadow fade into the flat
+      // pin as the camera levels out.
       const tilt = clamp01(view.p3.pitch / PITCH_FOLLOW);
       const head = screenOf(view, tl.world[s].x, tl.world[s].y, PIN_HEIGHT * u * k);
-      ctx.fillStyle = 'rgba(0,0,0,' + (0.26 * tilt).toFixed(3) + ')';
+      ctx.fillStyle = 'rgba(0,0,0,' + (0.3 * tilt).toFixed(3) + ')';
       ctx.beginPath();
-      ctx.ellipse(base.x, base.y, 9 * u * kk, 9 * u * kk * view.p3.cos, 0, 0, Math.PI * 2);
+      ctx.ellipse(base.x, base.y, 15 * u * kk, 15 * u * kk * view.p3.cos, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.lineCap = 'round';
       ctx.strokeStyle = pin.ring;
-      ctx.lineWidth = 6 * u * kk;
+      ctx.lineWidth = 11 * u * kk;
       ctx.beginPath();
       ctx.moveTo(base.x, base.y);
       ctx.lineTo(head.x, head.y);
       ctx.stroke();
       ctx.strokeStyle = pin.fill;
-      ctx.lineWidth = 3 * u * kk;
+      ctx.lineWidth = 6 * u * kk;
       ctx.stroke();
       x = head.x;
       y = head.y;
-      r = (10 + 2 * tilt) * u * k * kk;
+      r *= kk;
     }
 
+    // Reached stops are filled in; the ones ahead are only outlined.
+    const done = Math.max(clamp01((t - tl.times.land[s]) / (0.2 * tl.speed)), closing);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.shadowColor = 'rgba(0,0,0,.28)';
-    setShadow(ctx, 9 * u, 0, 2 * u);
-    ctx.fillStyle = pin.fill;
+    ctx.shadowColor = 'rgba(0,0,0,.35)';
+    setShadow(ctx, 12 * u, 0, 3 * u);
+    ctx.fillStyle = pin.ring;
     ctx.fill();
     clearShadow(ctx);
-    ctx.lineWidth = 3.5 * u;
-    ctx.strokeStyle = pin.ring;
-    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(0, r - 4 * u), 0, Math.PI * 2);
+    ctx.fillStyle = pin.fill;
+    ctx.fill();
+    if (done < 1) {
+      ctx.globalAlpha = 1 - done;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0, r - 8.5 * u), 0, Math.PI * 2);
+      ctx.fillStyle = solidInk === '#ffffff' ? '#ffffff' : '#14181d';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.font = '800 ' + (r * 1.08) + 'px ' + SANS;
+    ctx.fillStyle = done > 0.5 ? solidInk : pin.fill;
+    ctx.fillText(String(s + 1), x, y + r * 0.06);
   }
   ctx.restore();
 }
@@ -2237,6 +2372,53 @@ function vehicleMotion(tl, act, view) {
   };
 }
 
+/** Height of a flight at raw progress p: a quick climb, a long cruise, a descent. */
+function cruise(p) {
+  return easeInOutSine(clamp01(Math.min(p, 1 - p) / 0.28));
+}
+
+/** Cruising height, in unit pixels. */
+const FLIGHT_HEIGHT = 190;
+
+/** Two white trails behind a plane, fading with distance. */
+function drawContrail(ctx, tl, act, view, lift) {
+  if (lift < 4) return;
+  const path = tl.legs[act.leg].path;
+  const u = tl.u;
+  const near = legFrac(path, 130 * u, view.scale);
+  const reach = legFrac(path, 640 * u, view.scale);
+  const steps = 20;
+  const flat = view.p3 ? 0 : 1;
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = '#ffffff';
+  for (let side = -1; side <= 1; side += 2) {
+    let prev = null;
+    for (let i = 0; i <= steps; i++) {
+      const f = act.f - near - (i / steps) * reach;
+      if (f <= 0) break;
+      const pt = pathPointAt(path, f);
+      const off = (62 * u * side) / view.scale;
+      // The trail hangs where the plane was, at the height it had there.
+      const was = cruise(Math.acos(clamp(1 - 2 * f, -1, 1)) / Math.PI);
+      const z = Math.min(lift, was * FLIGHT_HEIGHT * u);
+      const at = screenOf(view, pt.x - Math.sin(pt.angle) * off, pt.y + Math.cos(pt.angle) * off, flat ? 0 : z);
+      if (!at.ok) break;
+      if (flat) at.y -= z * 0.5 * Math.sin(SPRITE_PITCH);
+      if (prev) {
+        ctx.globalAlpha = 0.85 * act.alpha * Math.pow(1 - i / steps, 1.3);
+        ctx.lineWidth = (7 + 9 * (i / steps)) * u * at.k;
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(at.x, at.y);
+        ctx.stroke();
+      }
+      prev = at;
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * Layer 7: the travelling vehicle and its ground shadow.
  * @param {CanvasRenderingContext2D} ctx Target context.
@@ -2283,6 +2465,9 @@ function drawVehicleLayer(ctx, tl, t, view) {
     const turn = pt.turn;
     const leanMax = leg.mode === 'moto' ? 0.42 : (leg.mode === 'cycle' ? 0.3 : 0);
     const spin = act.f * pt.travel * 11;
+    const flying = leg.mode === 'plane';
+    const lift = flying ? cruise(act.p) * FLIGHT_HEIGHT * u * (p3 ? 1 : 0.5) : 0;
+    if (flying) drawContrail(ctx, tl, act, view, lift);
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
     const cb = p3 ? p3.cb : 1;
@@ -2297,6 +2482,7 @@ function drawVehicleLayer(ctx, tl, t, view) {
       lean: clamp(-turn * 1.2, -leanMax, leanMax) * act.alpha,
       bob: leg.mode === 'car' ? 0.012 * Math.sin(spin * 0.9) : 0,
       alpha: act.alpha,
+      lift: lift,
       // Flat and on a dark map, a faint halo keeps a dark vehicle readable.
       halo: p3 || isLightColor(tl.theme.bg) ? null : 'rgba(255,255,255,.16)'
     });
@@ -2387,11 +2573,12 @@ function collides(r, placed, gap) {
  * @param {number} px Pin x in drawing space, used to aim the tail.
  * @param {number} py Pin y in drawing space, used to aim the tail.
  * @param {string} text Label text, already ellipsized.
+ * @param {{text: string, size: number, alpha: number}|null} sub Second line.
  * @param {number} alpha Opacity.
  * @param {number} fs Font size in drawing space.
  * @returns {void}
  */
-function drawChip(ctx, tl, r, px, py, text, alpha, fs) {
+function drawChip(ctx, tl, r, px, py, text, sub, alpha, fs) {
   const u = tl.u;
   const chip = tl.theme.chip;
   const tailW = 9 * u;
@@ -2431,9 +2618,23 @@ function drawChip(ctx, tl, r, px, py, text, alpha, fs) {
   ctx.fillStyle = chip.ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '600 ' + fs + 'px ' + (chip.serif ? SERIF : SANS);
-  ctx.fillText(text, r.left + r.w / 2, r.top + r.h / 2 + 1 * u);
+  ctx.font = '700 ' + fs + 'px ' + (chip.serif ? SERIF : SANS);
+  const mid = r.left + r.w / 2;
+  ctx.fillText(text, mid, r.top + (r.h - (sub ? sub.h : 0)) / 2 + 1 * u);
+  if (sub) {
+    ctx.globalAlpha = alpha * sub.alpha * 0.72;
+    ctx.font = '500 ' + sub.size + 'px ' + (chip.serif ? SERIF : SANS);
+    ctx.fillText(sub.text, mid, r.top + r.h - sub.h * 0.5 - 9 * u);
+  }
   ctx.restore();
+}
+
+/** The stop the trip is at, or the last one it left. */
+function currentStop(tl, t) {
+  if (t >= tl.outro.move1) return 0;
+  let s = 0;
+  while (s + 1 < tl.stops.length && t >= tl.times.land[s + 1]) s++;
+  return s;
 }
 
 /**
@@ -2456,10 +2657,10 @@ function drawChips(ctx, tl, t, view) {
   const u = tl.u;
   const dims = tl.dims;
   const chip = tl.theme.chip;
-  const fs = chip.serif ? 32 * u : 34 * u;
-  const padX = 20 * u;
-  const padY = 12 * u;
-  const pinR = 10 * u;
+  const base = chip.serif ? 34 * u : 36 * u;
+  const padX = 22 * u;
+  const padY = 13 * u;
+  const pinR = PIN_R * u;
   const gap = 16 * u;
   const safe = tl.safe;
   const margin = Math.max(safe.left, safe.right) * u;
@@ -2475,11 +2676,22 @@ function drawChips(ctx, tl, t, view) {
   };
 
   ctx.save();
-  ctx.font = '600 ' + fs + 'px ' + (chip.serif ? SERIF : SANS);
 
-  for (let s = 0; s < tl.stops.length; s++) {
+  // The stop the trip is at gets first pick of the space, then the one ahead.
+  const order = tl.stops.map(function (x, s) { return s; });
+  const now = currentStop(tl, t);
+  order.sort(function (a, b) {
+    const da = a >= now ? a - now : 1000 + a;
+    const db = b >= now ? b - now : 1000 + b;
+    return da - db;
+  });
+
+  for (let q = 0; q < order.length; q++) {
+    const s = order[q];
     const alpha = chipAlpha(tl, s, t);
     if (alpha <= 0.01) continue;
+    const hit = arrival(tl, s, t);
+    const fs = base * (1 + 0.42 * hit);
 
     const anchor = screenOf(view, tl.world[s].x, tl.world[s].y, view.p3 ? PIN_HEIGHT * u : 0);
     if (!anchor.ok || (view.p3 && anchor.y < view.p3.cutY)) continue;
@@ -2494,8 +2706,19 @@ function drawChips(ctx, tl, t, view) {
     const text = ellipsize(stop.label || stop.name || '', CHIP_MAX_CHARS);
     if (!text) continue;
 
-    const w = ctx.measureText(text).width + padX * 2;
-    const h = fs + padY * 2;
+    ctx.font = '700 ' + fs + 'px ' + (chip.serif ? SERIF : SANS);
+    let w = ctx.measureText(text).width + padX * 2;
+    let h = fs + padY * 2;
+    // Arriving opens a second line: the state or country it is in.
+    const where = ellipsize(stop.region || stop.country || '', CHIP_MAX_CHARS);
+    let sub = null;
+    if (hit > 0.02 && where && where.toLowerCase() !== text.toLowerCase()) {
+      const open = clamp01(hit);
+      sub = { text: where, size: 27 * u, h: 36 * u * open, alpha: clamp01((open - 0.5) * 2) };
+      ctx.font = '500 ' + sub.size + 'px ' + (chip.serif ? SERIF : SANS);
+      w = lerp(w, Math.max(w, ctx.measureText(where).width + padX * 2), open);
+      h += sub.h;
+    }
     // Above and below slide along the pin so an edge pin still gets its
     // label; right and left sit where they sit, and fall through if that is
     // off the frame.
@@ -2518,135 +2741,185 @@ function drawChips(ctx, tl, t, view) {
     if (!rect) continue;
 
     placed.push(rect);
-    drawChip(ctx, tl, rect, px, py, text, alpha, fs);
+    drawChip(ctx, tl, rect, px, py, text, sub, alpha, fs);
   }
 
   ctx.restore();
 }
 
-/**
- * Split a heading over at most two balanced lines.
- * @param {CanvasRenderingContext2D} ctx Context with the heading font set.
- * @param {string} text Heading.
- * @param {number} maxW Available width.
- * @returns {string[]} One or two lines.
- */
-function wrapToTwoLines(ctx, text, maxW) {
-  if (ctx.measureText(text).width <= maxW) return [text];
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length < 2) return [text];
-  let best = null;
-  for (let i = 1; i < words.length; i++) {
-    const a = words.slice(0, i).join(' ');
-    const b = words.slice(i).join(' ');
-    const score = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
-    if (!best || score < best.score) best = { score: score, lines: [a, b] };
-  }
-  return best.lines;
+/** A font size that fits text into a width, never below a floor. */
+function fitFont(ctx, text, weight, size, floor, fam, maxW) {
+  let px = size;
+  ctx.font = weight + ' ' + px + 'px ' + fam;
+  const w = ctx.measureText(text).width;
+  if (w > maxW) px = Math.max(floor, (px * maxW) / w);
+  ctx.font = weight + ' ' + px + 'px ' + fam;
+  return px;
 }
 
 /**
- * Layer 9: the opening title card.
+ * What the banner says at a moment: the stop while it is at one, from where to
+ * where while it moves, and the size of the whole trip on the closing shot.
+ * @returns {Array<{alpha: number, from?: string, to?: string, text?: string, km?: number, of?: number}>}
+ */
+function bannerLines(tl, t) {
+  const T = tl.times;
+  const n = tl.stops.length;
+  const nameOf = function (s) {
+    const stop = tl.stops[s];
+    return String(stop.label || stop.name || '').trim();
+  };
+  const fade = 0.22 * tl.speed;
+  const out = [];
+  const trip = n + ' stops  \u00b7  ' + groupNumber(tl.km) + ' km';
+  const push = function (a, b, line) {
+    line.alpha = within(t, a, b, fade);
+    if (line.alpha > 0.01) out.push(line);
+  };
+
+  let done = 0;
+  for (let s = 0; s < n; s++) {
+    const what = s === 0 ? 'Start' : (s === n - 1 ? 'Final stop' : 'Stop ' + (s + 1) + ' of ' + n);
+    push(s === 0 ? -1 : T.land[s], T.leave[s], { text: what + '  \u00b7  ' + ellipsize(nameOf(s), CHIP_MAX_CHARS) });
+    if (s < n - 1) {
+      const leg = tl.legs[s];
+      push(T.leave[s], T.land[s + 1], {
+        from: ellipsize(nameOf(s), 16),
+        to: ellipsize(nameOf(s + 1), 16),
+        km: done + leg.km * legProgress(tl, s, t),
+        of: done + leg.km
+      });
+      done += leg.km;
+    }
+  }
+  push(tl.outro.move0, Infinity, { text: trip });
+  return out;
+}
+
+/**
+ * Layer 9: the banner. The trip's title stays up for the whole reel, the way a
+ * caption does, because most people see a reel from the middle. Under it, one
+ * line always says where the trip is and where it is going.
  * @param {CanvasRenderingContext2D} ctx Target context.
  * @param {object} tl Timeline.
- * @param {number} alpha Opacity.
+ * @param {number} t Seconds.
  * @returns {void}
  */
-function drawTitleCard(ctx, tl, alpha) {
+function drawBanner(ctx, tl, t) {
   const u = tl.u;
   const dims = tl.dims;
   const theme = tl.theme;
-  const stops = tl.stops;
-  const fam = theme.chip.serif ? SERIF : SANS;
+  const chip = theme.chip;
+  const fam = chip.serif ? SERIF : SANS;
+  const cx = dims.w / 2;
+  const maxW = Math.min(dims.w - (tl.safe.left + tl.safe.right) * u, 900 * u);
+  const top = tl.safe.top * u;
 
-  const maxCardW = Math.min(dims.w * 0.82, dims.w - (tl.safe.left + tl.safe.right) * u);
-  const padX = 48 * u;
-  const padY = 36 * u;
-  const innerMax = maxCardW - padX * 2;
-
+  const first = tl.stops[0];
+  const last = tl.stops[tl.stops.length - 1];
   const given = String(tl.project.title == null ? '' : tl.project.title).trim();
-  const first = stops[0].label || stops[0].name || '';
-  const last = stops[stops.length - 1].label || stops[stops.length - 1].name || '';
-  const heading = given || (first + ' to ' + last);
-
-  let size = 64 * u;
-  let lines = [heading];
-  for (let guard = 0; guard < 30; guard++) {
-    ctx.font = '700 ' + size + 'px ' + fam;
-    lines = wrapToTwoLines(ctx, heading, innerMax);
-    let widest = 0;
-    for (let i = 0; i < lines.length; i++) {
-      widest = Math.max(widest, ctx.measureText(lines[i]).width);
-    }
-    if (widest <= innerMax || size <= 30 * u) break;
-    size *= 0.94;
-  }
-
-  ctx.font = '700 ' + size + 'px ' + fam;
-  let widest = 0;
-  for (let i = 0; i < lines.length; i++) {
-    widest = Math.max(widest, ctx.measureText(lines[i]).width);
-  }
-
-  // A single long word cannot be wrapped and the fit loop bottoms out at 30u,
-  // so trim what is left to the card rather than letting it run off the frame.
-  if (widest > innerMax) {
-    widest = 0;
-    for (let i = 0; i < lines.length; i++) {
-      lines[i] = truncateToWidth(ctx, lines[i], innerMax);
-      widest = Math.max(widest, ctx.measureText(lines[i]).width);
-    }
-  }
-
-  const subSize = 30 * u;
-  const sub = stops.length + (stops.length === 1 ? ' stop, ' : ' stops, ') + groupNumber(tl.km) + ' km';
-  ctx.font = '500 ' + subSize + 'px ' + fam;
-  const subW = ctx.measureText(sub).width;
-
-  const lineH = size * 1.16;
-  const innerGap = 16 * u;
-  const cardW = Math.min(maxCardW, Math.min(innerMax, Math.max(widest, subW)) + padX * 2);
-  const cardH = padY * 2 + lines.length * lineH + innerGap + subSize * 1.1;
-  const left = dims.w / 2 - cardW / 2;
-  // The intro camera centres the first stop. A tall frame has room for the
-  // card well above it; a square or wide one does not, so the card rides
-  // higher there and the pin, its pulse and its chip stay in the clear.
-  const tall = dims.h >= dims.w * 1.3;
-  const top = dims.h * (tall ? 0.38 : 0.27) - cardH / 2;
+  const heading = given || ((first.label || first.name || '') + ' to ' + (last.label || last.name || ''));
 
   ctx.save();
-  ctx.globalAlpha = alpha;
-
-  ctx.beginPath();
-  roundRectPath(ctx, left, top, cardW, cardH, 28 * u);
-  ctx.shadowColor = 'rgba(0,0,0,.22)';
-  setShadow(ctx, 30 * u, 0, 8 * u);
-  ctx.fillStyle = theme.card.bg;
-  ctx.fill();
-  clearShadow(ctx);
-
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const cx = left + cardW / 2;
-  let y = top + padY + lineH / 2;
+  ctx.lineJoin = 'round';
 
-  ctx.font = '700 ' + size + 'px ' + fam;
-  ctx.fillStyle = theme.card.ink;
-  if (theme.card.glow) {
-    ctx.shadowColor = theme.card.glow;
-    setShadow(ctx, 22 * u, 0, 0);
+  {
+    const size = fitFont(ctx, heading, 800, 68 * u, 40 * u, fam, maxW);
+    const text = truncateToWidth(ctx, heading, maxW);
+    const y = top + 42 * u;
+    const accent = accentOf(theme);
+    const light = isLightColor(accent);
+    ctx.shadowColor = 'rgba(0,0,0,.28)';
+    setShadow(ctx, 14 * u, 0, 4 * u);
+    ctx.strokeStyle = light ? 'rgba(12,16,22,.9)' : '#ffffff';
+    ctx.lineWidth = size * 0.2;
+    ctx.strokeText(text, cx, y);
+    clearShadow(ctx);
+    ctx.fillStyle = accent;
+    ctx.fillText(text, cx, y);
   }
+
+  const lines = bannerLines(tl, t);
+  const h = 66 * u;
+  const y = top + 132 * u;
+  const pad = 30 * u;
   for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i], cx, y);
-    y += lineH;
+    const line = lines[i];
+    const route = line.to !== undefined;
+    const arrow = 62 * u;
+    const gap = 26 * u;
+    let size = 35 * u;
+    let wFrom = 0;
+    let wTo = 0;
+    let wKm = 0;
+    let w = 0;
+    const km = route ? groupNumber(line.km) + ' km' : '';
+    // The counter is given the room its final value needs, so nothing shifts
+    // sideways as the digits roll.
+    const widest = route ? groupNumber(line.of).replace(/\d/g, '0') + ' km' : '';
+    for (let guard = 0; guard < 12; guard++) {
+      ctx.font = '700 ' + size + 'px ' + fam;
+      if (route) {
+        wFrom = ctx.measureText(line.from).width;
+        wTo = ctx.measureText(line.to).width;
+        wKm = ctx.measureText(widest).width;
+        w = wFrom + arrow + wTo + gap * 2 + wKm;
+      } else {
+        w = ctx.measureText(line.text).width;
+      }
+      if (w + pad * 2 <= maxW || size <= 24 * u) break;
+      size *= 0.94;
+    }
+    const left = cx - w / 2;
+
+    ctx.globalAlpha = line.alpha;
+    ctx.beginPath();
+    roundRectPath(ctx, left - pad, y - h / 2, w + pad * 2, h, h / 2);
+    ctx.shadowColor = 'rgba(0,0,0,.24)';
+    setShadow(ctx, 16 * u, 0, 4 * u);
+    ctx.fillStyle = chip.bg;
+    ctx.fill();
+    clearShadow(ctx);
+
+    ctx.fillStyle = chip.ink;
+    const ty = y + size * 0.05;
+    if (!route) {
+      ctx.textAlign = 'center';
+      ctx.fillText(line.text, cx, ty);
+      continue;
+    }
+    ctx.textAlign = 'left';
+    ctx.globalAlpha = line.alpha * 0.72;
+    ctx.fillText(line.from, left, ty);
+    ctx.globalAlpha = line.alpha;
+    const ax = left + wFrom + 14 * u;
+    const bx = left + wFrom + arrow - 14 * u;
+    ctx.strokeStyle = accentOf(theme);
+    ctx.lineWidth = 4.5 * u;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ax, y);
+    ctx.lineTo(bx, y);
+    ctx.moveTo(bx - 10 * u, y - 10 * u);
+    ctx.lineTo(bx, y);
+    ctx.lineTo(bx - 10 * u, y + 10 * u);
+    ctx.stroke();
+    ctx.fillText(line.to, left + wFrom + arrow, ty);
+    ctx.globalAlpha = line.alpha * 0.25;
+    ctx.fillRect(left + wFrom + arrow + wTo + gap - u, y - 15 * u, 2 * u, 30 * u);
+    ctx.globalAlpha = line.alpha;
+    ctx.fillText(km, left + w - wKm, ty);
   }
-  clearShadow(ctx);
-
-  ctx.font = '500 ' + subSize + 'px ' + fam;
-  ctx.fillStyle = theme.card.sub;
-  ctx.fillText(sub, cx, y - lineH / 2 + innerGap + subSize * 0.55);
-
   ctx.restore();
+}
+
+/** A soft outline that keeps the small print readable on any ground. */
+function creditHalo(ctx, ink, u) {
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 4 * u;
+  ctx.strokeStyle = isLightColor(ink) ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.8)';
 }
 
 /**
@@ -2670,13 +2943,13 @@ function drawWatermark(ctx, tl) {
   const ink = tl.theme.chip.ink;
 
   ctx.save();
-  ctx.globalAlpha = 0.55;
-  ctx.font = '500 ' + (20 * u) + 'px ' + SANS;
+  ctx.globalAlpha = 0.85;
+  ctx.font = '600 ' + (20 * u) + 'px ' + SANS;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = isLightColor(ink) ? 'rgba(0,0,0,.7)' : 'rgba(255,255,255,.7)';
-  setShadow(ctx, 0, u, u);
   ctx.fillStyle = ink;
+  creditHalo(ctx, ink, u);
+  ctx.strokeText('mynextstop.online', tl.safe.left * u, dims.h - tl.safe.bottom * u);
   ctx.fillText('mynextstop.online', tl.safe.left * u, dims.h - tl.safe.bottom * u);
   ctx.restore();
 }
@@ -2693,16 +2966,35 @@ function drawAttribution(ctx, tl) {
   const ink = tl.theme.chip.ink;
 
   ctx.save();
-  ctx.globalAlpha = 0.6;
-  ctx.font = '400 ' + (17 * u) + 'px ' + SANS;
+  ctx.globalAlpha = 0.75;
+  ctx.font = '500 ' + (17 * u) + 'px ' + SANS;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = isLightColor(ink) ? 'rgba(0,0,0,.7)' : 'rgba(255,255,255,.7)';
-  setShadow(ctx, 0, u, u);
   ctx.fillStyle = ink;
   const inset = Math.max(tl.safe.right, tl.safe.rail) * u;
+  creditHalo(ctx, ink, u);
+  ctx.strokeText(tl.theme.attribution, dims.w - inset, dims.h - tl.safe.bottom * u);
   ctx.fillText(tl.theme.attribution, dims.w - inset, dims.h - tl.safe.bottom * u);
   ctx.restore();
+}
+
+/** Layer 5b: names of the places around the route, clear of the banner. */
+function drawNames(ctx, tl, view) {
+  if (!tl.places) return;
+  const u = tl.u;
+  const p3 = view.p3;
+  const under = (tl.safe.top + BANNER) * u;
+  const top = Math.max(under - 60 * u, p3 ? p3.cutY : -Infinity);
+  drawPlaces(ctx, tl.places, {
+    zoom: Math.log2(view.scale / 256),
+    u: u,
+    w: tl.dims.w,
+    h: tl.dims.h,
+    dark: !isLightColor(tl.theme.bg),
+    bottom: tl.dims.h - (tl.safe.bottom + CREDIT_CLEAR + 10) * u,
+    top: top,
+    fadeTo: Math.max(under + 30 * u, p3 ? Math.min(p3.hazeY, top + 200 * u) : -Infinity)
+  }, function (x, y) { return screenOf(view, x, y, 0); });
 }
 
 /**
@@ -2750,20 +3042,21 @@ export function renderFrame(ctx, timeline, t, tiles) {
     view = {
       scale: scale,
       ox: dims.w / 2 - cam.cx * scale,
-      oy: dims.h / 2 - cam.cy * scale
+      oy: dims.h / 2 - cam.cy * scale,
+      lineK: lineScale(tl, 0)
     };
     drawTiles(ctx, tl, cam, tiles);
     drawWash(ctx, tl);
+    drawPlan(ctx, tl, time, view);
     drawTrails(ctx, tl, time, view);
     drawSweep(ctx, tl, time, view);
     drawPulses(ctx, tl, time, view);
   }
+  drawNames(ctx, tl, view);
   drawPins(ctx, tl, time, view);
-  drawVehicleLayer(ctx, tl, time, view);
   drawChips(ctx, tl, time, view);
-
-  const ta = titleAlpha(tl, time);
-  if (ta > 0.001) drawTitleCard(ctx, tl, ta);
+  drawVehicleLayer(ctx, tl, time, view);
+  drawBanner(ctx, tl, time);
 
   drawWatermark(ctx, tl);
   drawAttribution(ctx, tl);
@@ -2774,8 +3067,8 @@ export function renderFrame(ctx, timeline, t, tiles) {
 /**
  * Size a preview canvas and hand back a context ready for renderFrame.
  *
- * The backing store is sized to the CSS width times devicePixelRatio, capped at
- * 2, and the transform is set so drawing space equals `timeline.dims`.
+ * Also tells the timeline how much map detail a canvas this size can show. The
+ * backing store is sized to the CSS width times devicePixelRatio, capped at 2, and the transform is set so drawing space equals `timeline.dims`.
  *
  * @param {HTMLCanvasElement} canvas The preview canvas.
  * @param {object} timeline A timeline from buildTimeline.
@@ -2792,6 +3085,8 @@ export function setupPreviewCanvas(canvas, timeline, cssWidth) {
   canvas.height = Math.round(height * dpr);
   canvas.style.width = width + 'px';
   canvas.style.height = height + 'px';
+
+  timeline.detail = Math.min(0, Math.log2(canvas.width / dims.w) - 0.2);
 
   const ctx = canvas.getContext('2d', { alpha: false });
   // Scale each axis to its own rounded backing size. A single scale taken from
